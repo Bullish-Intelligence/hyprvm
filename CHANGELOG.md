@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1 (2026-12-16)
+
 - Set `mainProgram` so `nix run` starts `hyprvm`.
 
 ## 0.1.0 (2026-12-16)
