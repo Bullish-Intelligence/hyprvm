@@ -11,8 +11,7 @@ authors = [
 ]
 
 dependencies = [
-  "pydantic>=2",
-  "typer",
+  "typer>=0.15",
 ]
 
 [project.scripts]

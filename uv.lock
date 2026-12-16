@@ -43,7 +43,6 @@ name = "hyprvm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "pydantic" },
     { name = "typer" },
 ]
 
@@ -56,10 +55,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "pydantic", specifier = ">=2" },
-    { name = "typer" },
-]
+requires-dist = [{ name = "typer", specifier = ">=0.15" }]
 
 [package.metadata.requires-dev]
 dev = [
