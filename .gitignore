@@ -1,0 +1,33 @@
+# Files that the template module writes (`.template/`).
+.template/
+
+# Editor, OS, and cache noise.
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.venv/
+
+# Machine-local state of devenv and Testee.
+.devenv/
+.devenv.flake.nix
+.direnv/
+.testee/
+devenv.local.nix
+# The file `.devman/project.toml` is tracked: the template module reads the project slug from it.
+/.devman/*
+!/.devman/project.toml
+# devenv.lock and uv.lock stay tracked. Testee needs both.
+
+# The central Devman link plane owns these symlinks. They are not tracked.
+# Write the names with no trailing slash: a trailing slash matches only a real
+# directory, not a symlink.
+.agents
+.claude
+.envrc
+.workspaces
+/.workspaces/
+
+# Nix build output.
+result
+result-*

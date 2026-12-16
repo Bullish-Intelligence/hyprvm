@@ -1,0 +1,47 @@
+[project]
+name = "hyprvm"
+version = "0.1.0"
+description = "Boot a Hyprland home config in a headless VM, push config live, send keys, and take screenshots."
+readme = "README.md"
+requires-python = "==3.14.*"
+license = { text = "MIT" }
+
+authors = [
+  { name = "Bullish-Intelligence", email = "242310653+Bullish-Intelligence@users.noreply.github.com" },
+]
+
+dependencies = [
+  "pydantic>=2",
+  "typer",
+]
+
+[project.scripts]
+hyprvm = "hyprvm.cli:app"
+
+# The dev group declares the check tools directly: Testee carries none of them.
+# The tasks of the template module call them. Keep `uv.lock` in Git.
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-xdist",
+  "ruff",
+  "ty",
+]
+
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hyprvm"]
+
+# The template ships the ruff base. `src` stays here: ruff does not resolve it in an extended file.
+[tool.ruff]
+extend = ".template/ruff.toml"
+src = ["src"]
+
+# Tests run in parallel by default. Put a timing-sensitive test in one `xdist_group`.
+[tool.pytest.ini_options]
+addopts = "-q -n auto --dist loadgroup"
+testpaths = ["tests"]
+markers = ["slow: a test that the quick profile skips"]
