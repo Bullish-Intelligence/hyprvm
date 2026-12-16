@@ -14,10 +14,10 @@ Use it to try a Hyprland rice without risk to your own session. It also runs scr
 
 ## Install and run
 
-Nix is required. Run it with Nix:
+Nix is required. Run it with Nix. Replace `vX.Y.Z` with a release tag:
 
 ```sh
-nix run 'git+ssh://git@github.com/Bullish-Intelligence/hyprvm?ref=refs/tags/v0.1.0' -- --help
+nix run 'git+ssh://git@github.com/Bullish-Intelligence/hyprvm?ref=refs/tags/vX.Y.Z' -- --help
 ```
 
 Or install it with Python 3.14:
