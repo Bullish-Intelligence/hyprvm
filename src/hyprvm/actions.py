@@ -33,6 +33,7 @@ from .common import (
 )
 from .imgdiff import StableVisible, assert_nonblank, ppm_region_rows, ppm_size, resolve_region, rows_diff_pct
 from .keys import run_input
+from .pointer import run_pointer, screen_of, validate_pointer
 from .push import ConfigErrors, hypr_config_errors, real_errors, restart_hyprland
 from .scenario import PHASE_DIRS, run_scenario_step, validate_step
 from .vm import Guest, Instance, Qmp, check_dispatch_output, guest_env_prefix, probe_crash, pull_logs
@@ -95,6 +96,8 @@ def validate_actions(actions: list[dict[str, Any]], where: str = "actions") -> N
             validate_step(act, f"{where}[{i}]")
         elif {"function", "vars"} & act.keys():
             raise LoudFailure(f"{where}[{i}]: `function` and `vars` need a `scenario` key")
+        if "pointer" in act:
+            validate_pointer(act["pointer"], f"{where}[{i}].pointer")
         if "repeat" in act:
             if not isinstance(act["repeat"], int) or act["repeat"] < 1 or not isinstance(act.get("do"), list):
                 raise LoudFailure(f"{where}[{i}]: repeat needs an integer >= 1 and a `do` list")
@@ -245,8 +248,11 @@ def wait_ready(wait: Any, name: str, guest: Guest, before_active: str, log_fh) -
         time.sleep(0.3)
 
 
-def park_cursor_cmds(inst: Instance, w: int, h: int) -> list[str]:
-    """hyprctl --batch items that dismiss notices and park the cursor in the last pixel (logical coordinates)."""
+def park_cursor_cmds(inst: Instance, w: int, h: int, *, park: bool = True) -> list[str]:
+    """hyprctl --batch items that dismiss notices and park the cursor in the last pixel (logical coordinates).
+    With `park=False` the batch only dismisses notices. A `pointer` action uses this: the pointer stays where it is."""
+    if not park:
+        return ["dismissnotify"]
     w, h = round(w / inst.scale), round(h / inst.scale)
     if inst.hypr_mode == "lua":
         return ["dismissnotify", f"dispatch hl.dsp.cursor.move({{ x = {w - 1}, y = {h - 1} }})"]
@@ -347,6 +353,11 @@ def exec_action(
         if qmp is None:
             raise LoudFailure(f"{name}: QMP is not connected for this VM", EXIT_VM)
         run_input(action["input"], qmp, name, log_fh)
+    if action.get("pointer"):
+        qmp = ACTIVE_QMP.get(inst.name)
+        if qmp is None:
+            raise LoudFailure(f"{name}: QMP is not connected for this VM", EXIT_VM)
+        run_pointer(action["pointer"], qmp, screen_of(inst, guest, log_fh), name, log_fh)
     step["timings_ms"]["dispatch"] = step["timings_ms"].get("dispatch", 0) + ms_since(t0)
 
     t1 = time.monotonic()
@@ -530,7 +541,8 @@ def run_actions(
             if action.get("shot", True):
                 t2 = time.monotonic()
                 check_dispatch_output(
-                    guest.hyprctl_batch(park_cursor_cmds(inst, w, h), log_fh), "dismissnotify/movecursor"
+                    guest.hyprctl_batch(park_cursor_cmds(inst, w, h, park=not action.get("pointer")), log_fh),
+                    "dismissnotify/movecursor",
                 )
                 time.sleep(action.get("cursor_ms", 400) / 1000.0)
                 shot = phase_dir / f"{name}.png"

@@ -36,6 +36,7 @@ hyprvm up --flake ~/dotfiles          # build once, boot, about 20 s when the im
 hyprvm push --config my.conf          # under 1 s; a Lua directory also works
 hyprvm keys super+t                   # press a key combo in the guest
 hyprvm keys --type "hello"            # type text (US layout)
+hyprvm click 300 200                  # move the mouse and click (logical pixels)
 hyprvm shot                           # print the path of a PNG
 hyprvm down
 ```
@@ -48,6 +49,7 @@ hyprvm down
 * `shot --actions FILE` runs an action list (JSON, or Python with `ACTIONS = [...]`) and takes one shot per action.
 * `keys COMBO...` sends combos in order, for example `super+shift+h ctrl+w`. Names `super`, `ctrl`, `alt`, `shift`, `enter`, `space`, `esc`, `tab`, and arrows are mapped. Other names are QEMU key codes (`f2`, `pgup`).
 * `scenario FILE` runs a Python scenario against the running VM (see Scenario).
+* `move X Y` moves the pointer. `click X Y` moves and clicks (`--button left|right|middle`, `--double`). `scroll N` turns the wheel: a negative `N` scrolls up, a positive `N` scrolls down (`--at X Y` moves first). Run `hyprvm scroll -3` as is: the command accepts a negative number. See [Pointer input](#pointer-input).
 * `status` lists VMs. `down` stops one (`--all` stops all). `reap` removes dead VMs and leftover scratch.
 * Name a VM with `--name` to run more than one.
 * `imgdiff A.png B.png` prints the mean difference and the percent of changed pixels.
@@ -117,9 +119,35 @@ hyprvm gate --all --update-baselines
 
 ## Actions
 
-An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `scenario` (with `function` and `vars`), `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
+An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `pointer` (a list of mouse items, see [Pointer input](#pointer-input)), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `scenario` (with `function` and `vars`), `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
 
 The `scenario` key runs a Python file (see Scenario). It runs after `dispatch`, `run`, `input`, and `wait`, and before `assert`.
+
+### Pointer input
+
+QEMU has an absolute pointer (virtio tablet). Hyprland sees real mouse events. Use it to click a tab, hover an icon, or scroll a list.
+
+Positions are **logical pixels**: the unit of `hyprctl cursorpos` and `hyprctl clients`. At scale 1 a logical pixel is a physical pixel. At scale 2 the output 1280x800 has 640x400 logical pixels. Hyprland can change a fractional scale (for example 1.5 becomes 1.6 on 1280x800). So hyprvm asks `hyprctl monitors` for the real scale. A position outside the screen is a usage error: it fails with exit code 1 and a message that names the screen size.
+
+Each item of a `pointer` list has one verb. Items run in order.
+
+| Item | Meaning |
+|---|---|
+| `{"move": [x, y]}` | Move the pointer (hover). |
+| `{"click": [x, y], "button": "left"}` | Move, then press and release. `button` is `left` (default), `right`, or `middle`. `"click": true` clicks where the pointer is. |
+| `{"double": [x, y]}` | Two clicks. Takes `button` too. |
+| `{"down": "left", "at": [x, y]}` | Press a button and hold it. `at` moves first. |
+| `{"up": "left"}` | Release a button. Use `down`, `move`, and `up` to drag. |
+| `{"scroll": -3, "at": [x, y]}` | Turn the wheel 3 steps up. A positive number scrolls down. `at` moves first. |
+| `{"sleep_ms": 200}` | Wait. |
+
+Options: `hold_ms` (how long a click holds the button, default 60) and `gap_ms` (pause after the item, default 150).
+
+```json
+{"name": "open-tab", "pointer": [{"click": [40, 120]}, {"scroll": 3, "at": [400, 300]}]}
+```
+
+A `pointer` action keeps the pointer where it is for the shot. Other actions park the pointer in the last pixel before the shot, as before.
 
 ## Scenario
 

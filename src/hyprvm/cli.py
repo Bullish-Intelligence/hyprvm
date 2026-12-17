@@ -43,6 +43,9 @@ from .gate import InstanceResult, load_gate, run_cycle, run_gate, run_host_gate,
 from .imgdiff import assert_nonblank, image_diff
 from .keys import press, type_text
 from .nixbuild import ensure_keypair, ensure_vm_image, has_home_configurations
+from .pointer import Screen, check_button, click, double_click, screen_of
+from .pointer import move as pointer_move
+from .pointer import scroll as pointer_scroll
 from .push import ConfigErrors, Source, boot_instance, build_activation, push_source, run_pre_build, stage_source
 from .scenario import DEFAULT_FUNCTION, set_project_root
 from .tour import load_tour, run_tour
@@ -592,6 +595,78 @@ def scenario_cmd(
             print(f"run folder: {out_base}")
 
     guarded("scenario", out, name, body)
+
+
+def _pointer_cmd(name: str, body: Callable[[Qmp, Screen], str]) -> None:
+    """Connect to the QMP socket of a running VM, run one pointer command, print its summary."""
+
+    def run() -> None:
+        inst = load_instance(name)
+        screen = screen_of(inst, inst.guest())
+        qmp = Qmp(inst.qmp_sock, timeout=10)
+        try:
+            summary = body(qmp, screen)
+        finally:
+            qmp.close()
+        print(f"{summary} on {name!r}")
+
+    quick(run)
+
+
+@app.command("move")
+def pointer_move_cmd(
+    x: Annotated[float, typer.Argument(help="Logical pixel x (as in `hyprctl cursorpos`).")],
+    y: Annotated[float, typer.Argument(help="Logical pixel y.")],
+    name: NameOpt = DEFAULT_VM_NAME,
+) -> None:
+    """Move the pointer of a running VM to a logical pixel."""
+
+    def body(qmp: Qmp, screen: Screen) -> str:
+        pointer_move(qmp, screen, x, y)
+        return f"moved to {x:g},{y:g}"
+
+    _pointer_cmd(name, body)
+
+
+@app.command("click")
+def pointer_click_cmd(
+    x: Annotated[float, typer.Argument(help="Logical pixel x (as in `hyprctl cursorpos`).")],
+    y: Annotated[float, typer.Argument(help="Logical pixel y.")],
+    button: Annotated[str, typer.Option("--button", help="left, right, or middle.")] = "left",
+    double: Annotated[bool, typer.Option("--double", help="Click twice.")] = False,
+    name: NameOpt = DEFAULT_VM_NAME,
+) -> None:
+    """Move the pointer to a logical pixel and click, in a running VM."""
+
+    def body(qmp: Qmp, screen: Screen) -> str:
+        check_button(button)
+        pointer_move(qmp, screen, x, y)
+        (double_click if double else click)(qmp, button)
+        return f"{'double-clicked' if double else 'clicked'} {button} at {x:g},{y:g}"
+
+    _pointer_cmd(name, body)
+
+
+@app.command("scroll", context_settings={"ignore_unknown_options": True})
+def pointer_scroll_cmd(
+    steps: Annotated[int, typer.Argument(help="Wheel steps. Negative scrolls up, positive scrolls down. Example: -3.")],
+    at: Annotated[
+        tuple[float, float] | None, typer.Option("--at", help="Move to this logical pixel first: --at X Y.")
+    ] = None,
+    name: NameOpt = DEFAULT_VM_NAME,
+) -> None:
+    """Turn the mouse wheel in a running VM."""
+    if steps == 0:
+        print("ERROR: scroll needs a non-zero step count", file=sys.stderr)
+        raise typer.Exit(EXIT_SETUP)
+
+    def body(qmp: Qmp, screen: Screen) -> str:
+        if at is not None:
+            pointer_move(qmp, screen, at[0], at[1])
+        pointer_scroll(qmp, steps)
+        return f"scrolled {steps:+d}" + (f" at {at[0]:g},{at[1]:g}" if at is not None else "")
+
+    _pointer_cmd(name, body)
 
 
 @app.command()
