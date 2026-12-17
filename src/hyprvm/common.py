@@ -32,6 +32,8 @@ NIX_BUILD_TIMEOUT_S = 1800
 DEFAULT_BOOT_TIMEOUT_S = 120
 STOP_WAIT_S = 20.0
 ORPHAN_SHM_MIN_AGE_S = 60.0  # never reap a state-less /dev/shm dir younger than this
+LEGACY_BOOT_GRACE_S = 300.0  # keep a VM of an older hyprvm (no boot lock) that has no QEMU yet and is younger than this
+LOCK_WAIT_S = 5.0  # how long make_instance waits for the lock of a VM name
 
 # Exit codes. The lowest code that names the root cause wins.
 EXIT_OK = 0
@@ -74,6 +76,11 @@ def state_dir() -> Path:
 
 def cache_dir() -> Path:
     return _xdg("XDG_CACHE_HOME", ".cache") / "hyprvm"
+
+
+def scratch_root() -> Path:
+    """Parent of the VM scratch dirs. Default /dev/shm keeps unix socket paths short. HYPRVM_SCRATCH replaces it."""
+    return Path(os.environ.get("HYPRVM_SCRATCH") or "/dev/shm")
 
 
 def runs_dir() -> Path:

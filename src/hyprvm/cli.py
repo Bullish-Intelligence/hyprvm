@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
-import fcntl
 import json
 import os
 import sys
@@ -51,6 +50,7 @@ from .scenario import DEFAULT_FUNCTION, set_project_root
 from .tour import load_tour, run_tour
 from .vm import (
     Qmp,
+    acquire_vm_lock,
     attach_gpu_capture,
     install_signal_handlers,
     list_instances,
@@ -58,6 +58,7 @@ from .vm import (
     make_instance,
     pull_logs,
     reap,
+    release_vm_lock,
     set_current_run,
     teardown_instance,
     unregister_active,
@@ -290,14 +291,12 @@ def up(
     out: OutOpt = None,
 ) -> None:
     """Boot a VM and leave it running."""
-    lockfile = vms_dir() / f".{name}.up.lock"
-    lockfile.parent.mkdir(parents=True, exist_ok=True)
-    with open(lockfile, "a") as lock_fh:
-        try:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(f"ERROR: another `up --name {name}` is in progress", file=sys.stderr)
-            raise typer.Exit(EXIT_SETUP) from None
+    try:
+        acquire_vm_lock(name)  # reap keeps a VM whose lock is held; a second `up` of this name fails here
+    except LoudFailure as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise typer.Exit(exc.code) from None
+    try:
         _up(
             flake,
             home_attr,
@@ -316,6 +315,8 @@ def up(
             boot_timeout,
             out,
         )
+    finally:
+        release_vm_lock(name)  # up is done: a live QEMU now keeps the VM
 
 
 def _up(

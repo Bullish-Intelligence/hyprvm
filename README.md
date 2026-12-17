@@ -51,7 +51,8 @@ hyprvm down
 * `scenario FILE` runs a Python scenario against the running VM (see Scenario).
 * `move X Y` moves the pointer. `click X Y` moves and clicks (`--button left|right|middle`, `--double`). `scroll N` turns the wheel: a negative `N` scrolls up, a positive `N` scrolls down (`--at X Y` moves first). Run `hyprvm scroll -3` as is: the command accepts a negative number. See [Pointer input](#pointer-input).
 * `status` lists VMs. `down` stops one (`--all` stops all). `reap` removes dead VMs and leftover scratch.
-* Name a VM with `--name` to run more than one.
+* Name a VM with `--name` to run more than one. A name has one owner: a second `up`, `tour`, or `gate` with the same name fails with "already starting or running".
+* `reap` never removes a VM that is still booting. Each VM holds a lock (`~/.local/state/hyprvm/vms/.<name>.lock`) from the claim of its name until it is up or torn down. The OS drops the lock when the process dies, so `reap` still removes the VM of a crashed `up`. `reap` also keeps a VM of an older hyprvm (it has no lock) while its owner lives, or for 5 minutes if it has no QEMU yet.
 * `imgdiff A.png B.png` prints the mean difference and the percent of changed pixels.
 * `run` boots one or more VMs (`--parallel N`), runs an action list, and shuts them down. `--config a.conf,b.conf` pushes each config in turn.
 
@@ -275,7 +276,7 @@ The plugin is a Python file with `ASSERTS = {"kind": fn}`. `fn(a, guest, ctx)` r
 * `~/.local/state/hyprvm/vms/<name>/state.json`: one file per live VM.
 * `~/.local/state/hyprvm/runs/<run>/`: logs, screenshots, and `manifest.json` of each command.
 * `~/.cache/hyprvm/`: VM image workspaces and the runner cache.
-* `/dev/shm/hyprvm-<name>/`: disk overlay, sockets, and the 9p share of a VM.
+* `/dev/shm/hyprvm-<name>/`: disk overlay, sockets, and the 9p share of a VM. `HYPRVM_SCRATCH` replaces `/dev/shm`.
 
 Press Ctrl-C during `run`, `tour`, or `gate` to stop the VMs. `up` VMs stay until `down`.
 

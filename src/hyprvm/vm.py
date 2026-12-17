@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import dataclasses
+import fcntl
 import json
 import os
 import random
@@ -16,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,8 @@ from .common import (
     EXIT_SETUP,
     EXIT_VM,
     GUEST_USER,
+    LEGACY_BOOT_GRACE_S,
+    LOCK_WAIT_S,
     MOUNT_POINT,
     ORPHAN_SHM_MIN_AGE_S,
     SHARE_TAG,
@@ -42,6 +46,7 @@ from .common import (
     pids_mentioning,
     proc_cmdline,
     proc_starttime,
+    scratch_root,
     vms_dir,
 )
 
@@ -389,7 +394,8 @@ class Instance:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Instance:
-        d = dict(d)
+        names = {f.name for f in dataclasses.fields(cls)}
+        d = {k: v for k, v in d.items() if k in names}  # a state file of another hyprvm version may differ
         for k in _PATH_FIELDS:
             d[k] = Path(d[k])
         return cls(**d)
@@ -405,6 +411,113 @@ class Instance:
         if not self.owner_pid:
             return False
         return pid_alive(self.owner_pid) and proc_starttime(self.owner_pid) == self.owner_start
+
+
+# A VM name has one lock file: <state>/vms/.<name>.lock. The process that creates the VM holds an exclusive
+# flock on it from the claim until the VM is up or torn down. A booting VM has a scratch dir but may have no
+# QEMU pid yet. A held lock tells reap that the VM lives. The OS drops the lock when the holder dies, so reap
+# still removes the VM of a crashed `up`.
+
+_LOCK_GUARD = threading.Lock()
+_HELD_LOCKS: dict[str, Any] = {}
+
+
+def lock_path(name: str) -> Path:
+    return vms_dir() / f".{name}.lock"
+
+
+def _open_lock(name: str) -> Any | None:
+    """Take the lock of a VM name without waiting. Return the open file, or None when another holder has it."""
+    path = lock_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        fh = open(path, "a+")
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fh.close()
+            return None
+        try:
+            same = os.fstat(fh.fileno()).st_ino == os.stat(path).st_ino
+        except FileNotFoundError:
+            same = False  # reap removed the file between open and flock: open the new one
+        if same:
+            return fh
+        fh.close()
+
+
+def _lock_holder(name: str) -> str:
+    try:
+        return lock_path(name).read_text().strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def acquire_vm_lock(name: str, wait: float = LOCK_WAIT_S) -> None:
+    """Claim a VM name for this process. Raise LoudFailure when another process holds it. Idempotent."""
+    with _LOCK_GUARD:
+        if name in _HELD_LOCKS:
+            return
+    end = time.monotonic() + wait
+    while True:
+        fh = _open_lock(name)
+        if fh is not None:
+            break
+        if time.monotonic() >= end:
+            raise LoudFailure(
+                f"VM {name!r} is already starting or running (lock held by pid {_lock_holder(name)}); "
+                f"use another --name, or run `hyprvm down --name {name}`"
+            )
+        time.sleep(0.1)
+    fh.seek(0)
+    fh.truncate()
+    fh.write(f"{os.getpid()}\n")
+    fh.flush()
+    with _LOCK_GUARD:
+        _HELD_LOCKS[name] = fh
+
+
+def release_vm_lock(name: str) -> None:
+    with _LOCK_GUARD:
+        fh = _HELD_LOCKS.pop(name, None)
+    if fh is not None:
+        fh.close()  # closing the file drops the flock
+
+
+@contextlib.contextmanager
+def reap_claim(name: str) -> Generator[str]:
+    """Look at the lock of a VM name for reap. Yield "held" (a live process has it), "free" (this hyprvm made
+    the VM and its holder is gone), or "legacy" (no lock file: an older hyprvm made the VM). While the block
+    runs, a "free" lock stays ours, so nobody can claim the name during the teardown."""
+    with _LOCK_GUARD:
+        ours = name in _HELD_LOCKS
+    if ours:
+        yield "held"
+        return
+    if not lock_path(name).exists():
+        yield "legacy"
+        return
+    fh = _open_lock(name)
+    if fh is None:
+        yield "held"
+        return
+    try:
+        yield "free"
+    finally:
+        fh.close()
+
+
+def instance_is_stale(inst: Instance, lock: str, now: float | None = None) -> bool:
+    """Decide whether reap may remove a VM. A held lock, a live owner, or a live QEMU keep it."""
+    if lock == "held":
+        return False  # booting: scratch exists, QEMU pid is not saved yet
+    if inst.owner_pid is not None:
+        return not inst.owner_alive()  # run-owned VM: stale when the owner died
+    if inst.qemu_alive():
+        return False
+    if inst.pid is None and lock == "legacy":  # `up` of an older hyprvm: no lock to ask, so use its age
+        return (now or time.time()) - inst.started > LEGACY_BOOT_GRACE_S
+    return True  # persistent VM: its lock holder is gone or its QEMU died
 
 
 def list_instances() -> list[Instance]:
@@ -467,12 +580,52 @@ def make_instance(
     flake: str,
     guest_logs: dict[str, str] | None = None,
 ) -> Instance:
-    sock_dir = Path(f"/dev/shm/hyprvm-{name}")
+    acquire_vm_lock(name)  # first: reap keeps the scratch of a VM whose lock is held
+    try:
+        return _make_instance(
+            index,
+            name,
+            out_dir,
+            key,
+            resolution=resolution,
+            mem=mem,
+            cores=cores,
+            owner=owner,
+            scale=scale,
+            log_path=log_path,
+            gpu=gpu,
+            flake=flake,
+            guest_logs=guest_logs,
+        )
+    except BaseException:
+        release_vm_lock(name)
+        raise
+
+
+def _make_instance(
+    index: int,
+    name: str,
+    out_dir: Path,
+    key: Path,
+    *,
+    resolution: str,
+    mem: int,
+    cores: int,
+    owner: bool,
+    scale: float,
+    log_path: Path,
+    gpu: str,
+    flake: str,
+    guest_logs: dict[str, str] | None = None,
+) -> Instance:
+    run_dir = vms_dir() / name
+    if (run_dir / "state.json").exists():
+        raise LoudFailure(f"VM {name!r} already exists; run `hyprvm down --name {name}` first")
+    sock_dir = scratch_root() / f"hyprvm-{name}"
     sock_dir.mkdir(parents=True, exist_ok=True)
     share_dir = sock_dir / "share"
     share_dir.mkdir(exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    run_dir = vms_dir() / name
     run_dir.mkdir(parents=True, exist_ok=True)
     inst = Instance(
         index=index,
@@ -576,41 +729,63 @@ def teardown_instance(inst: Instance, proc: subprocess.Popen | None, log_fh, *, 
         shutil.rmtree(inst.sock_dir, ignore_errors=True)
         shutil.rmtree(inst.run_dir, ignore_errors=True)
         log_line(log_fh, "CLEANUP: removed scratch (screenshots + logs kept)")
+    release_vm_lock(inst.name)  # last: nobody can claim the name before the scratch is gone
+
+
+def _drop_lock_file(name: str) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        lock_path(name).unlink()
 
 
 def reap(log_fh) -> list[str]:
     """Kill stale QEMUs whose owner harness is gone, remove their dirs, and
-    sweep orphaned /dev/shm/hyprvm-* scratch. Live runs and `up` VMs are kept."""
+    sweep orphaned /dev/shm/hyprvm-* scratch. Keep every VM that is booting (its lock is held),
+    every run-owned VM with a live owner, and every `up` VM with a live QEMU."""
     actions: list[str] = []
     known_shm: set[str] = set()
+    now = time.time()
     for inst in list_instances():
         known_shm.add(str(inst.sock_dir))
-        q = inst.qemu_alive()
-        if inst.owner_pid is None:
-            stale = not q  # persistent VM: stale only if QEMU died
-        else:
-            stale = not inst.owner_alive()  # run-owned VM: stale when owner died
-        if not stale:
-            continue
-        actions.append(f"stale VM {inst.name}: qemu {'alive -> killing' if q else 'dead'}; removing state + scratch")
-        teardown_instance(inst, None, log_fh)
-    now = time.time()
-    for d in sorted(Path("/dev/shm").glob("hyprvm-*")):
+        with reap_claim(inst.name) as lock:
+            if not instance_is_stale(inst, lock, now):
+                continue
+            q = inst.qemu_alive()
+            actions.append(
+                f"stale VM {inst.name}: qemu {'alive -> killing' if q else 'dead'}; removing state + scratch"
+            )
+            teardown_instance(inst, None, log_fh)
+            if lock == "free":
+                _drop_lock_file(inst.name)  # still ours: a waiting claimer reopens the file
+    for d in sorted(scratch_root().glob("hyprvm-*")):
         if str(d) in known_shm or not d.is_dir() or (d / "KEEP").exists():
             continue
         if now - d.stat().st_mtime < ORPHAN_SHM_MIN_AGE_S:
             continue
-        for pid in pids_mentioning(str(d)):
-            actions.append(f"orphan {d}: killing pid {pid}")
-            kill_group(pid, signal.SIGKILL)
-        actions.append(f"orphan {d}: removing")
-        shutil.rmtree(d, ignore_errors=True)
+        with reap_claim(d.name.removeprefix("hyprvm-")) as lock:
+            if lock == "held":
+                continue  # a process is creating this VM
+            for pid in pids_mentioning(str(d)):
+                actions.append(f"orphan {d}: killing pid {pid}")
+                kill_group(pid, signal.SIGKILL)
+            actions.append(f"orphan {d}: removing")
+            shutil.rmtree(d, ignore_errors=True)
     root = vms_dir()
     if root.is_dir():
         for d in root.iterdir():
-            if d.is_dir() and not (d / "state.json").exists() and now - d.stat().st_mtime > ORPHAN_SHM_MIN_AGE_S:
+            if not d.is_dir() or (d / "state.json").exists() or now - d.stat().st_mtime <= ORPHAN_SHM_MIN_AGE_S:
+                continue
+            with reap_claim(d.name) as lock:
+                if lock == "held":
+                    continue
                 shutil.rmtree(d, ignore_errors=True)
                 actions.append(f"removed empty runtime dir {d}")
+        for f in root.glob(".*.lock"):  # lock files with no state: nobody uses the name
+            name = f.name[1 : -len(".lock")]
+            if (root / name / "state.json").exists():
+                continue
+            with reap_claim(name) as lock:
+                if lock == "free":
+                    f.unlink(missing_ok=True)
     for a in actions:
         log_line(log_fh, f"REAP: {a}")
     return actions
