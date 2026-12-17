@@ -43,7 +43,7 @@ from .gate import InstanceResult, load_gate, run_cycle, run_gate, run_host_gate,
 from .imgdiff import assert_nonblank, image_diff
 from .keys import press, type_text
 from .nixbuild import ensure_keypair, ensure_vm_image, has_home_configurations
-from .push import ConfigErrors, Source, boot_instance, build_activation, push_source, stage_source
+from .push import ConfigErrors, Source, boot_instance, build_activation, push_source, run_pre_build, stage_source
 from .scenario import DEFAULT_FUNCTION, set_project_root
 from .tour import load_tour, run_tour
 from .vm import (
@@ -231,15 +231,16 @@ def resolve_activation(
     variables: dict[str, str],
     log_fh: Any,
 ) -> Path | None:
-    """Build the home of the flake, if the command needs it. With --config, the home only supplies the apps."""
-    if no_home:
-        return None
+    """Build the home of the flake, if the command needs it. With --config, the home only supplies the apps.
+    Without a home, the pre_build hook still runs (and the stage hook runs later)."""
     has_flake = (project.root / "flake.nix").is_file()
-    if config is None and not has_flake:
+    if not no_home and config is None and not has_flake:
         raise LoudFailure(f"no flake.nix in {project.root}: pass --flake DIR or --config PATH", EXIT_SETUP)
-    if config is not None and not (
-        has_flake and (home_attr or project.home_attr or has_home_configurations(project.root))
+    if no_home or (
+        config is not None
+        and not (has_flake and (home_attr or project.home_attr or has_home_configurations(project.root)))
     ):
+        run_pre_build(project, resolution, scale, variables, log_fh)
         return None
     return build_activation(project, home_attr, overrides, resolution, scale, variables, log_fh)
 
@@ -401,13 +402,16 @@ def push(
     rebuild: Annotated[
         bool, typer.Option("--rebuild", help="Build the home again. Default: reuse the home of `up`.")
     ] = False,
+    no_app: Annotated[
+        bool, typer.Option("--no-app", help="Do not build and swap the app of [app]. The guest keeps its link.")
+    ] = False,
     home_attr: HomeAttrOpt = None,
     override_input: OverrideOpt = None,
     var: VarOpt = None,
     name: NameOpt = DEFAULT_VM_NAME,
     out: OutOpt = None,
 ) -> None:
-    """Write a config to the share of a running VM and reload it."""
+    """Write a config to the share of a running VM and reload it. With [app], also swap and restart the app."""
 
     def body(out_base: Path, rec: RunRecord, log_fh: Any) -> None:
         inst = load_instance(name)
@@ -423,6 +427,8 @@ def push(
             )
             inst.activation = str(act)
             inst.save()
+        elif act is None and project.app and not no_app:  # no home: pre_build runs before each app build
+            run_pre_build(project, inst.resolution, inst.scale, variables, log_fh)
         guest = inst.guest()
         if not guest.ensure_master():
             raise LoudFailure(f"cannot reach VM {name!r} over ssh", EXIT_VM)
@@ -431,6 +437,7 @@ def push(
             config=config,
             overlay=overlay,
             activation=act,
+            app=not no_app,
             resolution=inst.resolution,
             scale=inst.scale,
             variables=variables,
@@ -942,11 +949,17 @@ def gate(
             acts: dict[str, Path | None] = {}
             if vm_specs:
                 key, runner, _ref, image_ms, hit = prepare_image(project, nixpkgs, s["mem"], log_fh)
+                homeless = not any(uses_home(sp) for sp in vm_specs)
+                pre_done: set[str] = set()
                 for sp in vm_specs:  # one home per (resolution, vars): specs share it
-                    if not uses_home(sp):
-                        continue
+                    sp["_homeless"] = homeless
                     res = sp.get("resolution") or s["resolution"]
                     k = json.dumps([res, spec_vars(sp)], sort_keys=True)
+                    if homeless and k not in pre_done:  # no home at all: pre_build still runs once per setting
+                        pre_done.add(k)
+                        run_pre_build(project, res, s["scale"], spec_vars(sp), log_fh)
+                    if not uses_home(sp):
+                        continue
                     if k not in acts:
                         acts[k] = build_activation(
                             project, home_attr, override_input or [], res, s["scale"], spec_vars(sp), log_fh

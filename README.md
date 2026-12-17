@@ -43,6 +43,7 @@ hyprvm down
 * `up` takes `--flake PATH` (default: the current directory). It builds `homeConfigurations.<attr>` of that flake. `--home-attr` picks the attribute. Without it hyprvm uses the only home, or the home named like `$USER`.
 * `up --config PATH` boots a `hyprland.conf` file or a Lua directory (with `main.lua`) instead of the config of the home. The home still supplies the apps. Add `--no-home` to skip the home build.
 * `push` reuses the home of `up`. Add `--rebuild` to build it again. `--overlay DIR` copies files over the staged Lua config.
+* `push` also builds and swaps the app when `hyprvm.toml` has an `[app]` table. Add `--no-app` to skip it (see "The app").
 * `shot [PATH]` writes a PNG to PATH (a `.png` file or a directory). Without PATH it writes to `~/.local/state/hyprvm/shots/`. It prints the path and fails on a blank frame (`--no-check` turns this off).
 * `shot --actions FILE` runs an action list (JSON, or Python with `ACTIONS = [...]`) and takes one shot per action.
 * `keys COMBO...` sends combos in order, for example `super+shift+h ctrl+w`. Names `super`, `ctrl`, `alt`, `shift`, `enter`, `space`, `esc`, `tab`, and arrows are mapped. Other names are QEMU key codes (`f2`, `pgup`).
@@ -55,6 +56,32 @@ hyprvm down
 Settings of the VM: `--resolution WxH` (default 1280x800), `--scale`, `--gpu soft|virgl`, `--mem MB`, `--cores N`.
 
 Hyprland reads the config again on `hyprctl reload`, but it does not run `exec-once` again. Start apps with an action `run` item.
+
+### The app
+
+Use the `[app]` table to test an app while you develop it. The app is a package of your project flake, for example a Flet app. hyprvm builds it on the host, so the guest sees it in the shared `/nix/store`.
+
+```toml
+[app]
+package = ".#default"
+link = "/run/hyprvm/app"     # default
+restart = "pkill -x myapp; setsid /run/hyprvm/app/bin/myapp >/dev/null 2>&1 &"
+```
+
+```sh
+hyprvm up --no-home --config hypr             # builds the app, links it, boots; Hyprland starts the app
+# edit the app source
+hyprvm push --config hypr                     # builds again, swaps the link, runs `restart`
+hyprvm push --config hypr --no-app            # reload the config only
+```
+
+* A project with no home needs `--config` on each `push`.
+* `up`, `push`, `tour`, `run`, and `gate` build the package with `nix build` in the flake root. A failed build stops the command with exit code 1. The log of the run holds the store path (`APP: store path ...`).
+* hyprvm then runs `sudo ln -sfn <store path> <link>` in the guest. It does this in the login shell, before Hyprland starts. A Hyprland config can use `<link>/bin/myapp` in `exec-once` and in rules. It sees the new build after each boot, and after each `push` (the link changes while the VM runs).
+* At boot, hyprvm does not run `restart`. The Hyprland config starts the app (an exec rule, so that Hyprland can match the window to the process by its process ID).
+* `restart` runs on `push` only (and on the second and later variants of a gate), after the link and the reload. It runs in the guest, as the guest user, with the Wayland and Hyprland environment (`WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR`). The command must stop the old copy of the app and start a new one.
+* `restart` must detach the app (`setsid app >/dev/null 2>&1 &`). Otherwise the command waits for the app, and hyprvm stops it after 60 s with an error. A non-zero exit status stops the command with exit code 1. The log of the run holds the output of the command.
+* Without `restart`, hyprvm swaps the link and does nothing else.
 
 ### The nixpkgs pin
 
@@ -178,7 +205,14 @@ gates = "gates"
 assets = "."                           # base of `src`, `overlay`, `files`, and `schema` in gate specs; default: parent of gates
 baselines = "baselines"                # default: <assets>/baselines
 plugin = "gate_asserts.py"             # extra assertion kinds
+
+[app]
+package = ".#default"                  # flake installable of the project; hyprvm builds it on the host
+link = "/run/hyprvm/app"               # guest path that points at the store path; default: /run/hyprvm/app
+restart = "pkill -x myapp; setsid myapp >/dev/null 2>&1 &"   # optional guest command that starts the app again
 ```
+
+`[app]` needs `package`. `link` is an absolute path of letters, digits, `_`, `.`, and `-`. `restart` is optional.
 
 A guest module is a normal NixOS module. It gets the arguments `pkgs`, `lib`, `inputs`, and `guestUser`. The guest user is `ric`.
 
@@ -198,7 +232,9 @@ Both hooks run through `sh -c` in the flake root. A non-zero exit stops the comm
 * `pre_build` runs before the home build. If its last output line is a directory, hyprvm builds the home from there (use this to build from a scratch tree).
 * `hook` runs when the stage has the config and the home files. It may edit the stage.
 
-Environment of the hooks: `HYPRVM_ROOT`, `HYPRVM_FLAKE`, `HYPRVM_RESOLUTION`, `HYPRVM_SCALE`, `HYPRVM_GUEST_USER`, `HYPRVM_GUEST_HOME`, `HYPRVM_CACHE`, and `HYPRVM_VAR_<name>` for each `--var name=value`. The stage hook also gets `HYPRVM_STAGE`, `HYPRVM_ACTIVATION`, and `HYPRVM_PATH_BIN`.
+Both hooks also run when the project has no home (`--no-home`, or `--config` with a flake that has no home configuration). Then `pre_build` runs where the home build would run: `up`, `tour`, `run`, `gate`, and `push --rebuild`. `push` also runs it before each app build. Its output directory has no use then.
+
+Environment of the hooks: `HYPRVM_ROOT`, `HYPRVM_FLAKE`, `HYPRVM_RESOLUTION`, `HYPRVM_SCALE`, `HYPRVM_GUEST_USER`, `HYPRVM_GUEST_HOME`, `HYPRVM_CACHE`, and `HYPRVM_VAR_<name>` for each `--var name=value`. The stage hook also gets `HYPRVM_STAGE`, and `HYPRVM_APP` (the store path of the app) when `[app]` exists. With a home, it also gets `HYPRVM_ACTIVATION` and `HYPRVM_PATH_BIN`. Without a home, hyprvm does not set these two variables (it does not set them to an empty string). Test them with `${HYPRVM_ACTIVATION-}` or `[ -n "${HYPRVM_ACTIVATION+x}" ]`.
 
 ### Assertion plugin
 

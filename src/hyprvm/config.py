@@ -19,7 +19,12 @@ _ALLOWED: dict[str, set[str]] = {
     "guest": {"modules", "inputs", "watch", "substituters", "trusted_public_keys", "logs"},
     "stage": {"home_dirs", "hook", "pre_build", "rewrite_host_home"},
     "paths": {"tours", "gates", "assets", "baselines", "plugin"},
+    "app": {"package", "link", "restart"},
 }
+
+DEFAULT_APP_LINK = "/run/hyprvm/app"
+# A link path goes into a shell snippet and into a Hyprland config, so keep it plain.
+APP_LINK_RE = re.compile(r"^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
 
 
 def parse_resolution(res: str) -> tuple[int, int]:
@@ -27,6 +32,15 @@ def parse_resolution(res: str) -> tuple[int, int]:
     if not m:
         raise LoudFailure(f"bad resolution {res!r}: expected WxH, for example 1280x800", EXIT_SETUP)
     return int(m.group(1)), int(m.group(2))
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """The `[app]` table: a package of the project that hyprvm builds and links into the guest."""
+
+    package: str  # flake installable, for example ".#default"
+    link: str = DEFAULT_APP_LINK  # guest path that points at the built store path
+    restart: str | None = None  # guest shell command that starts the app again
 
 
 @dataclass
@@ -56,6 +70,7 @@ class Project:
     assets: Path | None = None
     baselines: Path | None = None
     plugin: Path | None = None
+    app: AppConfig | None = None
     source: Path | None = None  # the hyprvm.toml that was read, if any
 
     @property
@@ -137,7 +152,25 @@ def parse_project(data: dict[str, Any], root: Path, source: Path | None = None) 
     for key in ("tours", "gates", "assets", "baselines", "plugin"):
         if key in pa:
             setattr(p, key, root / str(pa[key]))
+    if "app" in data:
+        p.app = _parse_app(_section(data, "app", path), path)
     return p
+
+
+def _parse_app(a: dict[str, Any], path: Path) -> AppConfig:
+    package = a.get("package")
+    if not isinstance(package, str) or not package.strip():
+        raise LoudFailure(f'{path}: [app] package is required: a flake installable such as ".#default"', EXIT_SETUP)
+    link = a.get("link", DEFAULT_APP_LINK)
+    if not isinstance(link, str) or not APP_LINK_RE.match(link) or ".." in link.split("/"):
+        raise LoudFailure(
+            f"{path}: [app] link must be an absolute path of plain characters (letters, digits, _ . -): {link!r}",
+            EXIT_SETUP,
+        )
+    restart = a.get("restart")
+    if restart is not None and (not isinstance(restart, str) or not restart.strip()):
+        raise LoudFailure(f"{path}: [app] restart must be a non-empty shell command", EXIT_SETUP)
+    return AppConfig(package=package.strip(), link=link, restart=restart)
 
 
 def load_project(root: Path) -> Project:

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .app import APP_LINK_SCRIPT, AppLink, build_app, link_script, restart_app
 from .common import (
     EXIT_CONFIG,
     EXIT_CRASH,
@@ -85,6 +86,7 @@ for d in "$M"/home/.local/share/*/; do
   [ -d "$d" ] || continue
   copy_local ".local/share/$(basename "$d")" || rc=3
 done
+[ -f "$M/__APP_LINK__" ] && { . "$M/__APP_LINK__" || { echo "app link failed" >&2; rc=3; }; }
 [ -f "$M/setup.sh" ] && . "$M/setup.sh"
 exit $rc
 """
@@ -122,6 +124,7 @@ class Source:
     path_bin: str | None = None
     post_lua: str = ""
     activation: Path | None = None
+    app: AppLink | None = None
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -209,6 +212,21 @@ def hook_env(project: Project, resolution: str, scale: float, variables: dict[st
     return env
 
 
+def run_pre_build(project: Project, resolution: str, scale: float, variables: dict[str, str], log_fh: Any) -> Path:
+    """Run the pre_build hook, if the project has one. Return the flake directory to build from. The hook may
+    print a directory as its last line: nix then builds from there (a scratch tree of the hook, for example)."""
+    flake_dir = project.root
+    if project.pre_build:
+        env = hook_env(project, resolution, scale, variables)
+        lines = [
+            x for x in run_command(project.pre_build, project.root, env, "pre_build", log_fh).splitlines() if x.strip()
+        ]
+        if lines and Path(lines[-1]).is_dir():
+            flake_dir = Path(lines[-1]).resolve()
+            log_line(log_fh, f"PRE_BUILD: building from {flake_dir}")
+    return flake_dir
+
+
 def build_activation(
     project: Project,
     home_attr: str | None,
@@ -218,17 +236,8 @@ def build_activation(
     variables: dict[str, str],
     log_fh: Any,
 ) -> Path:
-    """Run the pre_build hook, then build the home activation. The hook may print a flake directory as its
-    last line: nix then builds from there (a scratch tree of the hook, for example)."""
-    flake_dir = project.root
-    env = hook_env(project, resolution, scale, variables)
-    if project.pre_build:
-        lines = [
-            x for x in run_command(project.pre_build, project.root, env, "pre_build", log_fh).splitlines() if x.strip()
-        ]
-        if lines and Path(lines[-1]).is_dir():
-            flake_dir = Path(lines[-1]).resolve()
-            log_line(log_fh, f"PRE_BUILD: building from {flake_dir}")
+    """Run the pre_build hook, then build the home activation."""
+    flake_dir = run_pre_build(project, resolution, scale, variables, log_fh)
     extra = [x for o in overrides for x in ("--override-input", *o.split("=", 1))]
     return build_home(flake_dir, home_attr or project.home_attr, extra, log_fh)
 
@@ -264,10 +273,17 @@ def stage_source(
     resolution: str,
     scale: float,
     variables: dict[str, str] | None = None,
+    app: bool = True,
+    homeless: bool = True,
     log_fh: Any,
 ) -> Generator[Source]:
-    """Build the stage of a config: the Hyprland source, the staged home, and the output of the stage hook."""
+    """Build the stage of a config: the Hyprland source, the staged home, and the output of the stage hook.
+
+    With `app` and an `[app]` table, the package is built first and the source carries the link plan.
+    The stage hook runs when the home is staged. It also runs when there is no home and `homeless` is true
+    (the project has no home at all): then HYPRVM_ACTIVATION and HYPRVM_PATH_BIN are not set."""
     mode, hypr = _resolve_hypr(config, activation)
+    app_link = build_app(project, log_fh) if app else None
     base = cache_dir() / "stage"
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="stage-", dir=base))
@@ -296,15 +312,19 @@ def stage_source(
                 rewrite_host_home(tmp / "home", log_fh)
             bindir = activation / "home-path" / "bin"
             path_bin = str(bindir.resolve()) if bindir.is_dir() else None
-            if project.hook:
-                env = hook_env(project, resolution, scale, variables or {})
-                env.update(HYPRVM_STAGE=str(tmp), HYPRVM_ACTIVATION=str(activation), HYPRVM_PATH_BIN=path_bin or "")
-                run_command(project.hook, project.root, env, "stage hook", log_fh)
+        if project.hook and (activation is not None or homeless):
+            env = hook_env(project, resolution, scale, variables or {})
+            env["HYPRVM_STAGE"] = str(tmp)
+            if activation is not None:
+                env.update(HYPRVM_ACTIVATION=str(activation), HYPRVM_PATH_BIN=path_bin or "")
+            if app_link is not None:
+                env["HYPRVM_APP"] = str(app_link.store)
+            run_command(project.hook, project.root, env, "stage hook", log_fh)
         for name, src in (files or {}).items():
             (tmp / "files").mkdir(exist_ok=True)
             shutil.copyfile(src, tmp / "files" / name)
         log_line(log_fh, f"STAGE: {mode} config {hypr} ({n} file(s) copied) -> {tmp}")
-        yield Source(mode, tmp, str(hypr), path_bin, post_lua, activation)
+        yield Source(mode, tmp, str(hypr), path_bin, post_lua, activation, app_link)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -354,9 +374,17 @@ def write_share(inst: Instance, src: Source, log_fh: Any) -> None:
         env_file.write_text(f'export PATH="{src.path_bin}:$PATH"\nexport XDG_CONFIG_HOME="$HOME/.config"\n')
     else:
         env_file.unlink(missing_ok=True)
-    (share / "link-home.sh").write_text(LINK_HOME_SH.replace("__MNT__", MOUNT_POINT))
+    if src.app:  # the login shell sources this before it starts Hyprland
+        (share / APP_LINK_SCRIPT).write_text(link_script(src.app.link, src.app.store))
+    else:
+        (share / APP_LINK_SCRIPT).unlink(missing_ok=True)
+    (share / "link-home.sh").write_text(
+        LINK_HOME_SH.replace("__MNT__", MOUNT_POINT).replace("__APP_LINK__", APP_LINK_SCRIPT)
+    )
     (share / DEMO_SCRIPT_NAME).write_text(DEMO_SCRIPT)
     log_line(log_fh, f"SHARE: wrote {src.mode} config {src.label} to {share} (PATH={src.path_bin})")
+    if src.app:
+        log_line(log_fh, f"SHARE: app link {src.app.link} -> {src.app.store}")
 
 
 def link_home(guest: Guest, log_fh: Any = None) -> None:
@@ -426,6 +454,8 @@ def push_source(inst: Instance, guest: Guest, src: Source, log_fh: Any) -> dict[
         check_dispatch_output(guest.hyprctl("reload", log_fh), "reload")
         time.sleep(0.5)
     timings = {"push": push_ms, "reload": ms_since(t1)}
+    if src.app and src.app.restart:
+        timings["app_restart"] = restart_app(guest, src.app, log_fh)
     errs = hypr_config_errors(guest, log_fh)
     if real_errors(errs):
         raise ConfigErrors(errs, timings)

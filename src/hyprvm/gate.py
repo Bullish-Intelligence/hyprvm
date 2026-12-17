@@ -201,6 +201,7 @@ def run_gate(
                     config=None if is_home else str(assets / cfg["src"]),
                     overlay=str(assets / cfg["overlay"]) if cfg.get("overlay") else None,
                     activation=activation if is_home else None,
+                    homeless=bool(spec.get("_homeless", activation is None)),
                     post_lua=cfg.get("post_lua", ""),
                     files={k: assets / v for k, v in (cfg.get("files") or {}).items()},
                     resolution=inst.resolution,
