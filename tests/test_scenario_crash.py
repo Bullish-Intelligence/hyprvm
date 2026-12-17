@@ -17,9 +17,10 @@ SIG = "sig-one"
 class HyprGuest:
     """A guest whose compositor is alive, gone, or restarted. It answers the probe commands."""
 
-    def __init__(self, *, alive: bool = True, sig: str = SIG) -> None:
+    def __init__(self, *, alive: bool = True, sig: str = SIG, respawn: bool = False) -> None:
         self.alive = alive
         self.sig = sig
+        self.respawn = respawn  # the first `hyprctl version` fails, then a new compositor answers
         self.commands: list[str] = []
 
     def run_rc(self, remote: str, *, timeout: float = 20.0, log_fh: Any = None) -> subprocess.CompletedProcess[str]:
@@ -29,6 +30,8 @@ class HyprGuest:
             out = self.sig if self.alive else ""
         elif "hyprctl version" in remote:
             rc = 0 if self.alive else 1
+            if self.respawn:
+                self.respawn, self.alive, self.sig, rc = False, True, "sig-two", 1
         elif "pgrep" in remote:
             out = "proc=gone"
         return subprocess.CompletedProcess(remote, rc, out, "")
@@ -105,6 +108,13 @@ def test_failed_check_after_a_restart_exits_with_the_crash_code(tmp_path: Path) 
     assert exc.code == EXIT_CRASH
     assert "restarted behind the harness's back" in str(exc)
     assert len(step["scenario"]["checks"]) == 2
+
+
+def test_restart_during_the_probe_exits_with_the_crash_code(tmp_path: Path) -> None:
+    """The old instance is dead. The new one answers while the probe retries."""
+    exc, _, _ = run_step(tmp_path, HyprGuest(respawn=True), FAILING)
+    assert exc.code == EXIT_CRASH
+    assert "restarted behind the harness's back" in str(exc)
 
 
 def test_exception_in_the_scenario_with_a_dead_compositor_exits_with_the_crash_code(tmp_path: Path) -> None:

@@ -689,14 +689,21 @@ def pull_logs(inst: Instance, guest: Guest, vm: dict[str, Any] | None, log_fh: A
 def probe_crash(inst: Instance, guest: Guest, log_fh) -> str | None:
     """None if the compositor answers; else a description of how it is dead. A compositor
     that died and was respawned by the getty shows up as a changed instance signature."""
-    try:
-        sig = hypr_sig(guest)
-    except LoudFailure:
-        sig = ""
-    if inst.hypr_sig and sig and sig != inst.hypr_sig:
-        return (
-            f"compositor was restarted behind the harness's back (sig {inst.hypr_sig} -> {sig}); previous instance died"
-        )
+
+    def restarted() -> str | None:
+        try:
+            sig = hypr_sig(guest)
+        except LoudFailure:
+            return None
+        if inst.hypr_sig and sig and sig != inst.hypr_sig:
+            return (
+                f"compositor was restarted behind the harness's back (sig {inst.hypr_sig} -> {sig});"
+                " previous instance died"
+            )
+        return None
+
+    if (why := restarted()) is not None:
+        return why
     last = ""
     for _ in range(3):
         try:
@@ -708,7 +715,8 @@ def probe_crash(inst: Instance, guest: Guest, log_fh) -> str | None:
             time.sleep(1.0)
             continue
         if p.returncode == 0:
-            return None
+            # The getty can start a new compositor while the probe retries. Then `hyprctl` answers from the new one.
+            return restarted() if last else None
         last = f"rc={p.returncode} {p.stderr.strip()[:100]}"
         time.sleep(1.0)
     try:
