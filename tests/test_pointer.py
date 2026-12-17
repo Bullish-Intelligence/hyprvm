@@ -12,7 +12,7 @@ import hyprvm.cli as cli
 import hyprvm.pointer as pointer
 from hyprvm.actions import park_cursor_cmds, validate_actions
 from hyprvm.cli import app
-from hyprvm.common import LoudFailure
+from hyprvm.common import EXIT_SETUP, LoudFailure
 from hyprvm.pointer import Screen, run_pointer, to_abs, validate_pointer
 from hyprvm.vm import Qmp
 
@@ -352,6 +352,23 @@ def test_cli_scroll_takes_a_negative_count_and_at(fake_vm: FakeQmp) -> None:
 
 def test_cli_scroll_rejects_zero(fake_vm: FakeQmp) -> None:
     assert CliRunner().invoke(app, ["scroll", "0"]).exit_code != 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["move", "700", "50"], ["click", "10", "700"], ["scroll", "1", "--at", "640", "0"]],
+)
+def test_cli_off_screen_position_exits_with_the_setup_code(fake_vm: FakeQmp, argv: list[str]) -> None:
+    r = CliRunner().invoke(app, argv)
+    assert r.exit_code == EXIT_SETUP, r.output
+    assert "outside the screen" in r.output
+    assert fake_vm.calls == []
+
+
+def test_the_pointer_action_off_screen_has_the_setup_code() -> None:
+    with pytest.raises(LoudFailure, match="outside the screen") as exc:
+        run_pointer([{"click": [2000, 5]}], FakeQmp(), Screen(1280, 800), "t")
+    assert exc.value.code == EXIT_SETUP
 
 
 # --- a scenario handle runs a pointer step ---
