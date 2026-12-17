@@ -114,6 +114,42 @@ hl.config({ debug = { disable_logs = false } })
 """
 
 
+# Hyprland 0.57.0 removed the hyprlang parser. Since then every config file is Lua, whatever its name.
+HYPRLANG_REMOVED_IN = (0, 57, 0)
+
+
+def parse_hypr_version(info: dict[str, Any]) -> tuple[int, ...] | None:
+    """The version of `hyprctl -j version` as a tuple of integers, or None when it has no readable version. Pure."""
+    for key in ("version", "tag"):
+        m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(info.get(key, "")))
+        if m:
+            return tuple(int(x) for x in m.groups(default="0"))
+    return None
+
+
+def conf_unsupported(version: tuple[int, ...] | None) -> str | None:
+    """The reason why this Hyprland cannot read a hyprland.conf file, or None when it can (or when unknown). Pure."""
+    if version is None or version < HYPRLANG_REMOVED_IN:
+        return None
+    have = ".".join(str(x) for x in version)
+    gone = ".".join(str(x) for x in HYPRLANG_REMOVED_IN)
+    return (
+        f"Hyprland {have} reads only Lua configs: it removed the hyprland.conf parser in {gone}. "
+        "Pass a Lua config directory with main.lua, or pin a nixpkgs with Hyprland older than "
+        f"{gone} (--nixpkgs REV)"
+    )
+
+
+def check_conf_supported(guest: Guest, log_fh: Any) -> None:
+    """Raise a clear error when the Hyprland of the guest cannot read a hyprland.conf file."""
+    info = guest.query(["version"], log_fh)["version"]
+    version = parse_hypr_version(info if isinstance(info, dict) else {})
+    log_line(log_fh, f"HYPRLAND: version {version}")
+    why = conf_unsupported(version)
+    if why:
+        raise LoudFailure(f"cannot use a hyprland.conf file: {why}", EXIT_SETUP)
+
+
 @dataclass
 class Source:
     """A staged config, ready to lay on the share. `stage` is removed when the context ends."""
@@ -444,6 +480,8 @@ class ConfigErrors(LoudFailure):
 def push_source(inst: Instance, guest: Guest, src: Source, log_fh: Any) -> dict[str, int]:
     """Write the config to the share, then reload (or restart on a Lua/conf switch). Raises ConfigErrors."""
     t0 = time.monotonic()
+    if src.mode == "conf":
+        check_conf_supported(guest, log_fh)  # before the share changes: a refused push leaves the VM as it was
     write_share(inst, src, log_fh)
     link_home(guest, log_fh)
     push_ms = ms_since(t0)
@@ -489,6 +527,8 @@ def boot_instance(
     vm["timings_ms"]["ready"] = ready_ms
     inst.hypr_sig = hypr_sig(guest)
     inst.save()
+    if src.mode == "conf":
+        check_conf_supported(guest, log_fh)  # before configerrors: a Lua-only Hyprland prints a parse error
     time.sleep(0.5)  # config evaluation at start vs IPC readiness
     errs = hypr_config_errors(guest, log_fh)
     vm["config_errors"] = errs

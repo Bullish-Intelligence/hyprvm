@@ -117,6 +117,7 @@ def configuration_nix(pubkey: str, mem: int) -> str:
 
   # The autologin shell on tty1 waits for the 9p share, links the staged home, and starts Hyprland.
   # Hyprland picks Lua or conf once, at start: the entry file that the host pushed decides.
+  # Hyprland 0.55 and 0.56 pick the parser by the .lua extension of the path. Hyprland 0.57 reads only Lua.
   programs.bash.loginShellInit = ''
     if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
       sudo mkdir -p {m}

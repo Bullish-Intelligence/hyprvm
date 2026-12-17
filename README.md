@@ -33,7 +33,7 @@ QEMU comes from the VM runner that Nix builds. KVM (`/dev/kvm`) makes the VM fas
 
 ```sh
 hyprvm up --flake ~/dotfiles          # build once, boot, about 20 s when the image is cached
-hyprvm push --config my.conf          # under 1 s; a Lua directory also works
+hyprvm push --config hypr             # under 1 s; a Lua directory (main.lua) or a hyprland.conf file
 hyprvm keys super+t                   # press a key combo in the guest
 hyprvm keys --type "hello"            # type text (US layout)
 hyprvm click 300 200                  # move the mouse and click (logical pixels)
@@ -43,6 +43,7 @@ hyprvm down
 
 * `up` takes `--flake PATH` (default: the current directory). It builds `homeConfigurations.<attr>` of that flake. `--home-attr` picks the attribute. Without it hyprvm uses the only home, or the home named like `$USER`.
 * `up --config PATH` boots a `hyprland.conf` file or a Lua directory (with `main.lua`) instead of the config of the home. The home still supplies the apps. Add `--no-home` to skip the home build.
+* A `hyprland.conf` file needs Hyprland 0.56 or older. Hyprland 0.57.0 removed the hyprlang parser: it reads every config file as Lua, so it fails on a `.conf` file with a Lua parse error. hyprvm reads the Hyprland version from the guest. On 0.57 or newer it stops `up` and `push` with a clear error before the config loads. Use a Lua directory, or pin an older nixpkgs with `--nixpkgs REV`.
 * `push` reuses the home of `up`. Add `--rebuild` to build it again. `--overlay DIR` copies files over the staged Lua config.
 * `push` also builds and swaps the app when `hyprvm.toml` has an `[app]` table. Add `--no-app` to skip it (see "The app").
 * `shot [PATH]` writes a PNG to PATH (a `.png` file or a directory). Without PATH it writes to `~/.local/state/hyprvm/shots/`. It prints the path and fails on a blank frame (`--no-check` turns this off).
