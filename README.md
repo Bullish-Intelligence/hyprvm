@@ -4,6 +4,8 @@ hyprvm boots a Hyprland config in a throwaway NixOS virtual machine (VM). You pu
 
 Use it to try a Hyprland rice without risk to your own session. It also runs scripted tours (MP4 and PNG) and gates (steps with assertions).
 
+hyprvm needs Hyprland 0.57 or newer with a Lua config.
+
 ## How it works
 
 1. hyprvm builds a small NixOS VM image from your `nixpkgs` pin. The image holds Hyprland, kitty, grim, and wf-recorder. A guest module of your project can add more.
@@ -33,7 +35,7 @@ QEMU comes from the VM runner that Nix builds. KVM (`/dev/kvm`) makes the VM fas
 
 ```sh
 hyprvm up --flake ~/dotfiles          # build once, boot, about 20 s when the image is cached
-hyprvm push --config hypr             # under 1 s; a Lua directory (main.lua) or a hyprland.conf file
+hyprvm push --config hypr             # under 1 s; a Lua directory (main.lua or hyprland.lua)
 hyprvm keys super+t                   # press a key combo in the guest
 hyprvm keys --type "hello"            # type text (US layout)
 hyprvm click 300 200                  # move the mouse and click (logical pixels)
@@ -42,8 +44,8 @@ hyprvm down
 ```
 
 * `up` takes `--flake PATH` (default: the current directory). It builds `homeConfigurations.<attr>` of that flake. `--home-attr` picks the attribute. Without it hyprvm uses the only home, or the home named like `$USER`.
-* `up --config PATH` boots a `hyprland.conf` file or a Lua directory (with `main.lua`) instead of the config of the home. The home still supplies the apps. Add `--no-home` to skip the home build.
-* A `hyprland.conf` file needs Hyprland 0.56 or older. Hyprland 0.57.0 removed the hyprlang parser: it reads every config file as Lua, so it fails on a `.conf` file with a Lua parse error. hyprvm reads the Hyprland version from the guest. On 0.57 or newer it stops `up` and `push` with a clear error before the config loads. Use a Lua directory, or pin an older nixpkgs with `--nixpkgs REV`.
+* `up --config PATH` boots a Lua config directory instead of the config of the home. The directory needs `main.lua` or `hyprland.lua`. The home still supplies the apps. Add `--no-home` to skip the home build.
+* hyprvm checks the config on the host. A `--config` that is not a directory with a Lua entry file, or a home with no `hypr/main.lua` or `hypr/hyprland.lua`, fails with exit code 1 before any build or boot.
 * `push` reuses the home of `up`. Add `--rebuild` to build it again. `--overlay DIR` copies files over the staged Lua config.
 * `push` also builds and swaps the app when `hyprvm.toml` has an `[app]` table. Add `--no-app` to skip it (see "The app").
 * `shot [PATH]` writes a PNG to PATH (a `.png` file or a directory). Without PATH it writes to `~/.local/state/hyprvm/shots/`. It prints the path and fails on a blank frame (`--no-check` turns this off).
@@ -55,7 +57,7 @@ hyprvm down
 * Name a VM with `--name` to run more than one. A name has one owner: a second `up`, `tour`, or `gate` with the same name fails with "already starting or running".
 * `reap` never removes a VM that is still booting. Each VM holds a lock (`~/.local/state/hyprvm/vms/.<name>.lock`) from the claim of its name until it is up or torn down. The OS drops the lock when the process dies, so `reap` still removes the VM of a crashed `up`. `reap` also keeps a VM of an older hyprvm (it has no lock) while its owner lives, or for 5 minutes if it has no QEMU yet.
 * `imgdiff A.png B.png` prints the mean difference and the percent of changed pixels.
-* `run` boots one or more VMs (`--parallel N`), runs an action list, and shuts them down. `--config a.conf,b.conf` pushes each config in turn.
+* `run` boots one or more VMs (`--parallel N`), runs an action list, and shuts them down. `--config a,b` (Lua directories) pushes each config in turn.
 
 Settings of the VM: `--resolution WxH` (default 1280x800), `--scale`, `--gpu soft|virgl`, `--mem MB`, `--cores N`.
 
@@ -251,7 +253,7 @@ A guest module is a normal NixOS module. It gets the arguments `pkgs`, `lib`, `i
 
 For each `up`, `push`, and gate variant, hyprvm builds a stage in a temporary directory:
 
-* `hypr/`: the Lua config (or `hyprland.conf`). hyprvm adds the VM monitor override.
+* `hypr/`: the Lua config. hyprvm adds the VM monitor override.
 * `home/<rel>`: the `home_dirs` of the built home. In the guest, `.config/<x>` links to the share. If the guest already has a real `~/.config/<x>`, hyprvm links the entries into it. `.local/share/<x>` is copied to the guest disk, because many small reads over 9p are slow. A `.unpack.tar` in such a directory is unpacked after the copy. A `.sync-key` file skips the copy when the key is the same.
 * `files/`: extra files at `/mnt/host/files`.
 * `setup.sh`: a shell snippet that runs in the guest after the links.

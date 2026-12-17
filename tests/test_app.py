@@ -148,8 +148,9 @@ def hook_project(tmp_path: Path, hook: str) -> Project:
 
 def run_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    conf = tmp_path / "h.conf"
-    conf.write_text("")
+    conf = tmp_path / "hypr"
+    conf.mkdir()
+    (conf / "main.lua").write_text("")
     project = hook_project(tmp_path, 'env | grep "^HYPRVM_" | sort > "$HYPRVM_ROOT/hook.env"')
     with stage_source(project, config=str(conf), resolution="1280x800", scale=1.0, log_fh=NULL, **kw):
         pass
@@ -195,8 +196,8 @@ def staged_source(tmp_path: Path, app: AppLink | None) -> Any:
 
     stage = tmp_path / "stage"
     (stage / "hypr").mkdir(parents=True, exist_ok=True)
-    (stage / "hypr" / "hyprland.conf").write_text("")
-    return Source("conf", stage, "h.conf", app=app)
+    (stage / "hypr" / "main.lua").write_text("")
+    return Source(stage, "hypr", app=app)
 
 
 def test_write_share_writes_and_removes_the_app_link(tmp_path: Path) -> None:
@@ -220,7 +221,6 @@ def test_push_runs_restart_and_boot_does_not(tmp_path: Path, monkeypatch: pytest
     calls: list[str] = []
     monkeypatch.setattr(push_mod, "write_share", lambda *_a: None)
     monkeypatch.setattr(push_mod, "link_home", lambda *_a: None)
-    monkeypatch.setattr(push_mod, "check_conf_supported", lambda *_a: None)
     monkeypatch.setattr(push_mod, "check_dispatch_output", lambda *_a: None)
     monkeypatch.setattr(push_mod, "hypr_config_errors", lambda *_a: [])
     monkeypatch.setattr(push_mod.time, "sleep", lambda _s: None)
@@ -230,7 +230,7 @@ def test_push_runs_restart_and_boot_does_not(tmp_path: Path, monkeypatch: pytest
         def hyprctl(self, args: str, log_fh: Any = None, *, timeout: float = 20.0) -> str:
             return "ok"
 
-    inst: Any = SimpleNamespace(hypr_mode="conf")
+    inst: Any = object()
     src = staged_source(tmp_path, AppLink("/l", Path("/nix/store/a"), "restart-me"))
     timings = push_mod.push_source(inst, Hypr(0), src, NULL)
     assert calls == ["restart-me"]

@@ -45,7 +45,16 @@ from .nixbuild import ensure_keypair, ensure_vm_image, has_home_configurations
 from .pointer import Screen, check_button, click, double_click, screen_of
 from .pointer import move as pointer_move
 from .pointer import scroll as pointer_scroll
-from .push import ConfigErrors, Source, boot_instance, build_activation, push_source, run_pre_build, stage_source
+from .push import (
+    ConfigErrors,
+    Source,
+    boot_instance,
+    build_activation,
+    push_source,
+    resolve_hypr,
+    run_pre_build,
+    stage_source,
+)
 from .scenario import DEFAULT_FUNCTION, set_project_root
 from .tour import load_tour, run_tour
 from .vm import (
@@ -83,7 +92,8 @@ FlakeOpt = Annotated[
 ]
 HomeAttrOpt = Annotated[str | None, typer.Option("--home-attr", help="Home configuration name. Default: detect.")]
 ConfigOpt = Annotated[
-    str | None, typer.Option("--config", help="A hyprland.conf file or a Lua config directory. Default: the home.")
+    str | None,
+    typer.Option("--config", help="A Lua config directory (main.lua or hyprland.lua). Default: the home."),
 ]
 OverlayOpt = Annotated[str | None, typer.Option("--overlay", help="Directory copied over the staged Lua config.")]
 NoHomeOpt = Annotated[
@@ -236,17 +246,24 @@ def resolve_activation(
     log_fh: Any,
 ) -> Path | None:
     """Build the home of the flake, if the command needs it. With --config, the home only supplies the apps.
-    Without a home, the pre_build hook still runs (and the stage hook runs later)."""
+    Without a home, the pre_build hook still runs (and the stage hook runs later).
+    The Lua entry check runs on the host: before the home build for --config, and before the VM image for a home."""
+    if config is not None:
+        resolve_hypr(config, None)
     has_flake = (project.root / "flake.nix").is_file()
     if not no_home and config is None and not has_flake:
         raise LoudFailure(f"no flake.nix in {project.root}: pass --flake DIR or --config PATH", EXIT_SETUP)
+    act: Path | None = None
     if no_home or (
         config is not None
         and not (has_flake and (home_attr or project.home_attr or has_home_configurations(project.root)))
     ):
         run_pre_build(project, resolution, scale, variables, log_fh)
-        return None
-    return build_activation(project, home_attr, overrides, resolution, scale, variables, log_fh)
+    else:
+        act = build_activation(project, home_attr, overrides, resolution, scale, variables, log_fh)
+    if config is None:
+        resolve_hypr(None, act)
+    return act
 
 
 def prepare_image(project: Project, nixpkgs: str | None, mem: int, log_fh: Any) -> tuple[Path, Path, str, int, bool]:
@@ -394,7 +411,7 @@ def _up(
             raise
         unregister_active(inst.name)  # persistent: signals and atexit must not kill it now
         _log_line(log_fh, f"UP: {inst.name} ready (ssh port {inst.ssh_port})")
-        print(f"VM {inst.name!r} is up: ssh port {inst.ssh_port}, {inst.hypr_mode} config, state {inst.state_file}")
+        print(f"VM {inst.name!r} is up: ssh port {inst.ssh_port}, state {inst.state_file}")
 
     guarded("up", out, name, body)
 
@@ -418,6 +435,8 @@ def push(
     """Write a config to the share of a running VM and reload it. With [app], also swap and restart the app."""
 
     def body(out_base: Path, rec: RunRecord, log_fh: Any) -> None:
+        if config is not None:
+            resolve_hypr(config, None)  # fail on the host, before any build
         inst = load_instance(name)
         inst.log_path = out_base / "run.log"
         project = load_project(Path(inst.flake))
@@ -508,7 +527,7 @@ def _shot_actions(path: Path | None, name: str, actions: str) -> None:
     def body(out_base: Path, rec: RunRecord, log_fh: Any) -> None:
         inst = load_instance(name)
         set_project_root(Path(inst.flake) if inst.flake else None)
-        acts = load_actions(actions, inst.hypr_mode)
+        acts = load_actions(actions)
         inst.log_path = out_base / "run.log"
         vm = new_vm_rec(inst.name, inst.ssh_port, True, inst.log_path, inst.qemu_log)
         rec.m["vms"].append(vm)
@@ -787,6 +806,9 @@ def run(
             s = vm_settings(project, resolution, scale, gpu, mem, cores)
             variables = parse_vars(var, "--var")
             targets: list[str | None] = [c.strip() for c in config.split(",") if c.strip()] if config else [None]
+            for t in targets:
+                if t:
+                    resolve_hypr(t, None)
             act = resolve_activation(
                 project,
                 config=targets[0],
@@ -812,7 +834,7 @@ def run(
                 )
                 for t in targets
             ]
-            acts = load_actions(actions, sources[0].mode)
+            acts = load_actions(actions)
             key, runner, _ref, image_ms, hit = prepare_image(project, nixpkgs, s["mem"], log_fh)
             jobs = []
             for i in range(max(1, parallel)):

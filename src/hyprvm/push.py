@@ -2,7 +2,7 @@
 
 The stage is a temporary directory with this layout (a hook command may add files to it):
 
-    hypr/        Lua config dir (main.lua or hyprland.lua), or hyprland.conf alone
+    hypr/        Lua config dir (main.lua or hyprland.lua)
     home/<rel>   files for the guest home: .config/<x> is linked, .local/share/<x> is copied to the guest disk
     files/       extra files, visible at /mnt/host/files
     setup.sh     guest shell snippet that runs after the links (optional)
@@ -33,6 +33,7 @@ from .common import (
     LUA_ENTRY,
     LUA_OVERRIDES,
     LUA_POST,
+    LUA_USER_ENTRIES,
     MONITOR_NAME,
     MOUNT_POINT,
     LoudFailure,
@@ -114,47 +115,10 @@ hl.config({ debug = { disable_logs = false } })
 """
 
 
-# Hyprland 0.57.0 removed the hyprlang parser. Since then every config file is Lua, whatever its name.
-HYPRLANG_REMOVED_IN = (0, 57, 0)
-
-
-def parse_hypr_version(info: dict[str, Any]) -> tuple[int, ...] | None:
-    """The version of `hyprctl -j version` as a tuple of integers, or None when it has no readable version. Pure."""
-    for key in ("version", "tag"):
-        m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(info.get(key, "")))
-        if m:
-            return tuple(int(x) for x in m.groups(default="0"))
-    return None
-
-
-def conf_unsupported(version: tuple[int, ...] | None) -> str | None:
-    """The reason why this Hyprland cannot read a hyprland.conf file, or None when it can (or when unknown). Pure."""
-    if version is None or version < HYPRLANG_REMOVED_IN:
-        return None
-    have = ".".join(str(x) for x in version)
-    gone = ".".join(str(x) for x in HYPRLANG_REMOVED_IN)
-    return (
-        f"Hyprland {have} reads only Lua configs: it removed the hyprland.conf parser in {gone}. "
-        "Pass a Lua config directory with main.lua, or pin a nixpkgs with Hyprland older than "
-        f"{gone} (--nixpkgs REV)"
-    )
-
-
-def check_conf_supported(guest: Guest, log_fh: Any) -> None:
-    """Raise a clear error when the Hyprland of the guest cannot read a hyprland.conf file."""
-    info = guest.query(["version"], log_fh)["version"]
-    version = parse_hypr_version(info if isinstance(info, dict) else {})
-    log_line(log_fh, f"HYPRLAND: version {version}")
-    why = conf_unsupported(version)
-    if why:
-        raise LoudFailure(f"cannot use a hyprland.conf file: {why}", EXIT_SETUP)
-
-
 @dataclass
 class Source:
     """A staged config, ready to lay on the share. `stage` is removed when the context ends."""
 
-    mode: str  # lua | conf
     stage: Path
     label: str
     path_bin: str | None = None
@@ -278,23 +242,29 @@ def build_activation(
     return build_home(flake_dir, home_attr or project.home_attr, extra, log_fh)
 
 
-def _resolve_hypr(config: str | None, activation: Path | None) -> tuple[str, Path]:
-    """The Hyprland source: (mode, path). Mode lua = a directory, conf = a file."""
+def resolve_hypr(config: str | None, activation: Path | None) -> Path:
+    """The Lua config directory: the `--config` directory, else the `hypr` directory of the home.
+    It must hold an entry file (main.lua or hyprland.lua). Pure except for the file checks."""
     if config:
         p = Path(config).expanduser().resolve()
-        if p.is_dir() and ((p / "main.lua").is_file() or (p / "hyprland.lua").is_file()):
-            return "lua", p
-        if p.is_file() and p.suffix == ".conf":
-            return "conf", p
-        raise LoudFailure(f"--config {p}: expected a hyprland.conf file or a directory with main.lua", EXIT_SETUP)
+        if p.is_dir() and _has_lua_entry(p):
+            return p
+        raise LoudFailure(
+            f"--config {p}: expected a directory with {' or '.join(LUA_USER_ENTRIES)} (a Lua config)", EXIT_SETUP
+        )
     if activation is None:
         raise LoudFailure("nothing to boot: pass --config, or use a flake that has a home configuration", EXIT_SETUP)
     hypr = activation / "home-files" / ".config" / "hypr"
-    if (hypr / "hyprland.lua").is_file() or (hypr / "main.lua").is_file():
-        return "lua", hypr
-    if (hypr / "hyprland.conf").is_file():
-        return "conf", hypr / "hyprland.conf"
-    raise LoudFailure(f"no hypr/hyprland.lua or hyprland.conf in the home {activation}", EXIT_SETUP)
+    if _has_lua_entry(hypr):
+        return hypr
+    raise LoudFailure(
+        f"the home {activation} has no hypr/{' or hypr/'.join(LUA_USER_ENTRIES)} (hyprvm needs a Lua config)",
+        EXIT_SETUP,
+    )
+
+
+def _has_lua_entry(d: Path) -> bool:
+    return any((d / name).is_file() for name in LUA_USER_ENTRIES)
 
 
 @contextlib.contextmanager
@@ -318,27 +288,20 @@ def stage_source(
     With `app` and an `[app]` table, the package is built first and the source carries the link plan.
     The stage hook runs when the home is staged. It also runs when there is no home and `homeless` is true
     (the project has no home at all): then HYPRVM_ACTIVATION and HYPRVM_PATH_BIN are not set."""
-    mode, hypr = _resolve_hypr(config, activation)
+    hypr = resolve_hypr(config, activation)
     app_link = build_app(project, log_fh) if app else None
     base = cache_dir() / "stage"
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="stage-", dir=base))
     try:
-        n = 0
-        if mode == "lua":
-            n += deref_copy(hypr, tmp / "hypr")
-            if not (tmp / "hypr" / "main.lua").exists():
-                (tmp / "hypr" / "main.lua").write_text(f'dofile("{MOUNT_POINT}/hypr/hyprland.lua")\n')
-            if overlay:
-                ov = Path(overlay).expanduser().resolve()
-                if not ov.is_dir():
-                    raise LoudFailure(f"--overlay {ov} is not a directory")
-                n += deref_copy(ov, tmp / "hypr")
-        else:
-            if overlay:
-                raise LoudFailure("--overlay needs a Lua config", EXIT_SETUP)
-            (tmp / "hypr").mkdir()
-            shutil.copyfile(hypr, tmp / "hypr" / "hyprland.conf")
+        n = deref_copy(hypr, tmp / "hypr")
+        if not (tmp / "hypr" / "main.lua").exists():
+            (tmp / "hypr" / "main.lua").write_text(f'dofile("{MOUNT_POINT}/hypr/hyprland.lua")\n')
+        if overlay:
+            ov = Path(overlay).expanduser().resolve()
+            if not ov.is_dir():
+                raise LoudFailure(f"--overlay {ov} is not a directory")
+            n += deref_copy(ov, tmp / "hypr")
         path_bin = None
         if activation is not None:
             for rel in project.home_dirs:
@@ -359,8 +322,8 @@ def stage_source(
         for name, src in (files or {}).items():
             (tmp / "files").mkdir(exist_ok=True)
             shutil.copyfile(src, tmp / "files" / name)
-        log_line(log_fh, f"STAGE: {mode} config {hypr} ({n} file(s) copied) -> {tmp}")
-        yield Source(mode, tmp, str(hypr), path_bin, post_lua, activation, app_link)
+        log_line(log_fh, f"STAGE: Lua config {hypr} ({n} file(s) copied) -> {tmp}")
+        yield Source(tmp, str(hypr), path_bin, post_lua, activation, app_link)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -372,29 +335,17 @@ def write_share(inst: Instance, src: Source, log_fh: Any) -> None:
     """Lay a staged config onto the 9p share, with the VM monitor override."""
     share, stage = inst.share_dir, src.stage
     w = {"mon": MONITOR_NAME, "res": inst.resolution, "scale": f"{inst.scale}"}
-    if src.mode == "lua":
-        hypr = share / "hypr"
-        for reserved in (LUA_ENTRY, LUA_OVERRIDES, LUA_POST):
-            if (stage / "hypr" / reserved).exists():
-                raise LoudFailure(f"{stage / 'hypr' / reserved} collides with a hyprvm file", EXIT_CONFIG)
-        sync_dir(stage / "hypr", hypr)
-        pre = VM_OVERRIDES_LUA % w
-        if src.path_bin:  # apps that Hyprland starts find the packages of the home first
-            pre += f'hl.env("PATH", "{src.path_bin}:" .. (os.getenv("PATH") or ""))\n'
-        (hypr / LUA_OVERRIDES).write_text(pre)
-        (hypr / LUA_POST).write_text(VM_POST_LUA % {**w, "extra": src.post_lua})
-        (hypr / LUA_ENTRY).write_text(
-            VM_ENTRY_LUA % {"mount": MOUNT_POINT, "overrides": LUA_OVERRIDES, "post": LUA_POST}
-        )
-        (share / "hyprland.conf").unlink(missing_ok=True)
-    else:
-        header = (
-            "# injected by hyprvm\n"
-            f"monitor={MONITOR_NAME},{inst.resolution}@60,0x0,{inst.scale}\n"
-            "debug:disable_logs = false\n"
-        )
-        (share / "hyprland.conf").write_text(header + (stage / "hypr" / "hyprland.conf").read_text())
-        shutil.rmtree(share / "hypr", ignore_errors=True)
+    hypr = share / "hypr"
+    for reserved in (LUA_ENTRY, LUA_OVERRIDES, LUA_POST):
+        if (stage / "hypr" / reserved).exists():
+            raise LoudFailure(f"{stage / 'hypr' / reserved} collides with a hyprvm file", EXIT_CONFIG)
+    sync_dir(stage / "hypr", hypr)
+    pre = VM_OVERRIDES_LUA % w
+    if src.path_bin:  # apps that Hyprland starts find the packages of the home first
+        pre += f'hl.env("PATH", "{src.path_bin}:" .. (os.getenv("PATH") or ""))\n'
+    (hypr / LUA_OVERRIDES).write_text(pre)
+    (hypr / LUA_POST).write_text(VM_POST_LUA % {**w, "extra": src.post_lua})
+    (hypr / LUA_ENTRY).write_text(VM_ENTRY_LUA % {"mount": MOUNT_POINT, "overrides": LUA_OVERRIDES, "post": LUA_POST})
     for name in ("home", "files"):
         if (stage / name).is_dir():
             sync_dir(stage / name, share / name)
@@ -418,7 +369,7 @@ def write_share(inst: Instance, src: Source, log_fh: Any) -> None:
         LINK_HOME_SH.replace("__MNT__", MOUNT_POINT).replace("__APP_LINK__", APP_LINK_SCRIPT)
     )
     (share / DEMO_SCRIPT_NAME).write_text(DEMO_SCRIPT)
-    log_line(log_fh, f"SHARE: wrote {src.mode} config {src.label} to {share} (PATH={src.path_bin})")
+    log_line(log_fh, f"SHARE: wrote Lua config {src.label} to {share} (PATH={src.path_bin})")
     if src.app:
         log_line(log_fh, f"SHARE: app link {src.app.link} -> {src.app.store}")
 
@@ -433,11 +384,11 @@ def link_home(guest: Guest, log_fh: Any = None) -> None:
 # --- reload, restart, config errors ----------------------------------------------------------------------------
 
 
-def restart_hyprland(inst: Instance, guest: Guest, mode: str, log_fh: Any, timeout: float = 60.0) -> None:
-    """Stop the compositor. The autologin getty starts the login shell again, which picks the Lua or conf entry.
+def restart_hyprland(inst: Instance, guest: Guest, log_fh: Any, timeout: float = 60.0) -> None:
+    """Stop the compositor. The autologin getty starts the login shell again, which starts Hyprland.
     Wait for a new instance signature to answer."""
     old = hypr_sig(guest)
-    log_line(log_fh, f"RESTART: Hyprland {inst.hypr_mode} -> {mode} (old sig {old!r})")
+    log_line(log_fh, f"RESTART: Hyprland (old sig {old!r})")
     guest.run_rc("pkill -TERM -f '[H]yprland --config'", timeout=10)
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -446,14 +397,13 @@ def restart_hyprland(inst: Instance, guest: Guest, mode: str, log_fh: Any, timeo
         if sig and sig != old:
             try:
                 if guest.query(["monitors"], log_fh)["monitors"]:
-                    inst.hypr_mode = mode
                     inst.hypr_sig = sig
                     inst.save()
                     log_line(log_fh, f"RESTART: new Hyprland sig {sig!r} is up")
                     return
             except LoudFailure:
                 pass
-    raise LoudFailure(f"Hyprland did not come back within {timeout}s after restart to {mode}", EXIT_CRASH)
+    raise LoudFailure(f"Hyprland did not come back within {timeout}s after restart", EXIT_CRASH)
 
 
 def hypr_config_errors(guest: Guest, log_fh: Any = None) -> list[str]:
@@ -478,19 +428,14 @@ class ConfigErrors(LoudFailure):
 
 
 def push_source(inst: Instance, guest: Guest, src: Source, log_fh: Any) -> dict[str, int]:
-    """Write the config to the share, then reload (or restart on a Lua/conf switch). Raises ConfigErrors."""
+    """Write the config to the share, then reload. Raises ConfigErrors."""
     t0 = time.monotonic()
-    if src.mode == "conf":
-        check_conf_supported(guest, log_fh)  # before the share changes: a refused push leaves the VM as it was
     write_share(inst, src, log_fh)
     link_home(guest, log_fh)
     push_ms = ms_since(t0)
     t1 = time.monotonic()
-    if inst.hypr_mode != src.mode:
-        restart_hyprland(inst, guest, src.mode, log_fh)
-    else:
-        check_dispatch_output(guest.hyprctl("reload", log_fh), "reload")
-        time.sleep(0.5)
+    check_dispatch_output(guest.hyprctl("reload", log_fh), "reload")
+    time.sleep(0.5)
     timings = {"push": push_ms, "reload": ms_since(t1)}
     if src.app and src.app.restart:
         timings["app_restart"] = restart_app(guest, src.app, log_fh)
@@ -514,7 +459,6 @@ def boot_instance(
     from .vm import boot_vm
 
     write_share(inst, src, log_fh)
-    inst.hypr_mode = src.mode
     inst.activation = str(src.activation) if src.activation else None
     inst.save()
     proc = boot_vm(inst, runner, log_fh)
@@ -527,8 +471,6 @@ def boot_instance(
     vm["timings_ms"]["ready"] = ready_ms
     inst.hypr_sig = hypr_sig(guest)
     inst.save()
-    if src.mode == "conf":
-        check_conf_supported(guest, log_fh)  # before configerrors: a Lua-only Hyprland prints a parse error
     time.sleep(0.5)  # config evaluation at start vs IPC readiness
     errs = hypr_config_errors(guest, log_fh)
     vm["config_errors"] = errs

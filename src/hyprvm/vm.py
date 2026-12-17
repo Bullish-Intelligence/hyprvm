@@ -377,7 +377,6 @@ class Instance:
     started: float = 0.0
     flake: str = ""  # target flake root of this VM
     activation: str | None = None  # home activation that `push` reuses
-    hypr_mode: str = "conf"  # config flavour Hyprland was started with: conf | lua
     hypr_sig: str = ""  # instance signature of the compositor that hyprvm started or saw
     guest_logs: dict[str, str] = dataclasses.field(default_factory=dict)  # extra log name -> guest shell command
 

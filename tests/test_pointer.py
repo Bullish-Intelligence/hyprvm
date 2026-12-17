@@ -298,10 +298,9 @@ def test_validate_actions_checks_pointer_and_recurses() -> None:
 def test_pointer_actions_do_not_park_the_cursor() -> None:
     class FakeInst:
         scale = 1.0
-        hypr_mode = "conf"
 
     inst: Any = FakeInst()
-    assert park_cursor_cmds(inst, 1280, 800) == ["dismissnotify", "dispatch movecursor 1279 799"]
+    assert park_cursor_cmds(inst, 1280, 800) == ["dismissnotify", "dispatch hl.dsp.cursor.move({ x = 1279, y = 799 })"]
     assert park_cursor_cmds(inst, 1280, 800, park=False) == ["dismissnotify"]
 
 

@@ -39,16 +39,15 @@ from .scenario import PHASE_DIRS, run_scenario_step, validate_step
 from .vm import Guest, Instance, Qmp, check_dispatch_output, guest_env_prefix, probe_crash, pull_logs
 
 
-def default_actions(lua: bool = False) -> list[dict[str, Any]]:
-    """The built-in demo sequence. Apps start through `run` (a detached guest command), which both Hyprland
-    flavours accept. Only the focus changes are dispatches, spelled per flavour (the Lua flavour rejects
-    conf-style dispatch strings)."""
+def default_actions() -> list[dict[str, Any]]:
+    """The built-in demo sequence. Apps start through `run` (a detached guest command).
+    Only the focus changes are dispatches, written in Lua."""
 
     def bg(cmd: str) -> dict[str, Any]:
         return {"cmd": cmd, "background": True}
 
-    focus_left = 'hl.dsp.focus({ direction = "left" })' if lua else "movefocus l"
-    workspace2 = "hl.dsp.focus({ workspace = 2 })" if lua else "workspace 2"
+    focus_left = 'hl.dsp.focus({ direction = "left" })'
+    workspace2 = "hl.dsp.focus({ workspace = 2 })"
     return [
         {
             "name": "01-tiled",
@@ -109,10 +108,10 @@ def validate_actions(actions: list[dict[str, Any]], where: str = "actions") -> N
 # --------------------------------------------------------------------------- #
 
 
-def load_actions(path: str | None, mode: str | None = None) -> list[dict[str, Any]]:
-    """`mode` is the Hyprland flavour (`lua` or `conf`); it only picks the default actions' spelling."""
+def load_actions(path: str | None) -> list[dict[str, Any]]:
+    """Read an action list from a file. Without a file, return the default actions."""
     if not path:
-        return default_actions(mode == "lua")
+        return default_actions()
     p = Path(path)
     if not p.is_file():
         raise LoudFailure(f"--actions file not found: {p}")
@@ -254,9 +253,7 @@ def park_cursor_cmds(inst: Instance, w: int, h: int, *, park: bool = True) -> li
     if not park:
         return ["dismissnotify"]
     w, h = round(w / inst.scale), round(h / inst.scale)
-    if inst.hypr_mode == "lua":
-        return ["dismissnotify", f"dispatch hl.dsp.cursor.move({{ x = {w - 1}, y = {h - 1} }})"]
-    return ["dismissnotify", f"dispatch movecursor {w - 1} {h - 1}"]
+    return ["dismissnotify", f"dispatch hl.dsp.cursor.move({{ x = {w - 1}, y = {h - 1} }})"]
 
 
 def guest_run_item(item: Any, inst: Instance, guest: Guest, log_fh) -> None:
@@ -326,7 +323,7 @@ def exec_action(
         if real_errors(errs) and not action.get("expect_config_errors"):
             raise ConfigErrors(errs, {})
     if action.get("restart_hyprland"):
-        restart_hyprland(inst, guest, inst.hypr_mode, log_fh)
+        restart_hyprland(inst, guest, log_fh)
     if dispatch:
         items = [d.strip() for d in (dispatch if isinstance(dispatch, list) else [dispatch])]
         items = [d[len("dispatch ") :] if d.startswith("dispatch ") else d for d in items]

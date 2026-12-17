@@ -116,27 +116,23 @@ def configuration_nix(pubkey: str, mem: int) -> str:
   services.getty.autologinUser = "{GUEST_USER}";
 
   # The autologin shell on tty1 waits for the 9p share, links the staged home, and starts Hyprland.
-  # Hyprland picks Lua or conf once, at start: the entry file that the host pushed decides.
-  # Hyprland 0.55 and 0.56 pick the parser by the .lua extension of the path. Hyprland 0.57 reads only Lua.
+  # The entry file is the Lua entry that the host pushed. Hyprland 0.57 and newer read only Lua.
   programs.bash.loginShellInit = ''
     if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
       sudo mkdir -p {m}
       for i in $(seq 1 100); do
         [ -f {m}/hypr/{LUA_ENTRY} ] && break
-        [ -f {m}/hyprland.conf ] && break
         sudo mount -t 9p -o trans=virtio,version=9p2000.L,msize=524288 {SHARE_TAG} {m} 2>/dev/null
         sleep 0.3
       done
       export XDG_CONFIG_HOME="$HOME/.config"
       [ -f {m}/link-home.sh ] && sh {m}/link-home.sh
       [ -f {m}/{ENV_FILE} ] && . {m}/{ENV_FILE}
-      if [ -f {m}/hypr/{LUA_ENTRY} ]; then
-        exec Hyprland --config {m}/hypr/{LUA_ENTRY}
+      if [ ! -f {m}/hypr/{LUA_ENTRY} ]; then
+        echo "hyprvm: FATAL: no hypr/{LUA_ENTRY} appeared on {m}" >&2
+        exit 1
       fi
-      if [ ! -f {m}/hyprland.conf ]; then
-        echo "hyprvm: FATAL: no hypr/{LUA_ENTRY} or hyprland.conf appeared on {m}" >&2
-      fi
-      exec Hyprland --config {m}/hyprland.conf
+      exec Hyprland --config {m}/hypr/{LUA_ENTRY}
     fi
   '';
 

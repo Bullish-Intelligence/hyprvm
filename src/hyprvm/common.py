@@ -24,6 +24,7 @@ DEFAULT_VM_NAME = "default"
 GUEST_USER = "ric"
 MOUNT_POINT = "/mnt/host"
 SHARE_TAG = "hostshare"
+LUA_USER_ENTRIES = ("main.lua", "hyprland.lua")  # entry files of a Lua config directory, in order of use
 LUA_ENTRY = "_vm_entry.lua"  # generated Lua entry on the share: overrides, the config, post overrides
 LUA_OVERRIDES = "_vm_overrides.lua"
 LUA_POST = "_vm_post.lua"

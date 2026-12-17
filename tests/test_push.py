@@ -1,11 +1,10 @@
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from hyprvm.common import LoudFailure
-from hyprvm.push import LINK_HOME_SH, _resolve_hypr, conf_unsupported, parse_hypr_version, rewrite_host_home, sync_dir
+from hyprvm.push import LINK_HOME_SH, resolve_hypr, rewrite_host_home, sync_dir
 
 
 def test_sync_dir_copies_and_removes(tmp_path: Path) -> None:
@@ -44,61 +43,69 @@ def test_rewrite_host_home(tmp_path: Path) -> None:
 
 
 def test_resolve_hypr_from_config(tmp_path: Path) -> None:
-    conf = tmp_path / "h.conf"
-    conf.write_text("")
-    assert _resolve_hypr(str(conf), None) == ("conf", conf)
     d = tmp_path / "lua"
     d.mkdir()
     (d / "main.lua").write_text("")
-    assert _resolve_hypr(str(d), None) == ("lua", d)
+    assert resolve_hypr(str(d), None) == d
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "hyprland.lua").write_text("")
+    assert resolve_hypr(str(other), None) == other
+
+
+def test_resolve_hypr_refuses_a_config_without_a_lua_entry(tmp_path: Path) -> None:
+    conf = tmp_path / "h.conf"
+    conf.write_text("")
+    with pytest.raises(LoudFailure, match="main.lua or hyprland.lua") as exc:
+        resolve_hypr(str(conf), None)
+    assert exc.value.code == 1
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(LoudFailure, match="main.lua or hyprland.lua"):
+        resolve_hypr(str(empty), None)
     with pytest.raises(LoudFailure):
-        _resolve_hypr(str(tmp_path / "missing.txt"), None)
+        resolve_hypr(str(tmp_path / "missing"), None)
 
 
 def test_resolve_hypr_from_home(tmp_path: Path) -> None:
     hypr = tmp_path / "home-files" / ".config" / "hypr"
     hypr.mkdir(parents=True)
+    with pytest.raises(LoudFailure, match="no hypr/main.lua or hypr/hyprland.lua") as exc:
+        resolve_hypr(None, tmp_path)
+    assert exc.value.code == 1
     (hypr / "hyprland.lua").write_text("")
-    assert _resolve_hypr(None, tmp_path) == ("lua", hypr)
+    assert resolve_hypr(None, tmp_path) == hypr
     with pytest.raises(LoudFailure):
-        _resolve_hypr(None, None)
+        resolve_hypr(None, None)
 
 
 def test_link_script_has_mount_placeholder() -> None:
     assert "__MNT__" in LINK_HOME_SH
 
 
-def test_parse_hypr_version() -> None:
-    assert parse_hypr_version({"version": "0.57.2", "tag": "v0.57.2"}) == (0, 57, 2)
-    assert parse_hypr_version({"tag": "v0.56.1-12-gabc"}) == (0, 56, 1)
-    assert parse_hypr_version({"version": "0.55"}) == (0, 55, 0)
-    assert parse_hypr_version({"version": "unknown"}) is None
-    assert parse_hypr_version({}) is None
+def test_resolve_activation_refuses_a_conf_file_before_any_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hyprvm.cli as cli_mod
+    from hyprvm.config import Project
 
+    def no_build(*_a: object, **_k: object) -> None:
+        raise AssertionError("the host check must run before a build")
 
-def test_conf_unsupported_from_0_57() -> None:
-    assert conf_unsupported((0, 56, 2)) is None
-    assert conf_unsupported((0, 50, 0)) is None
-    assert conf_unsupported(None) is None
-    for v in ((0, 57, 0), (0, 57, 2), (1, 0, 0)):
-        why = conf_unsupported(v)
-        assert why is not None
-        assert "Lua" in why and "--nixpkgs" in why
-
-
-def test_push_refuses_conf_on_lua_only_hyprland(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import hyprvm.push as push_mod
-
-    wrote: list[str] = []
-    monkeypatch.setattr(push_mod, "write_share", lambda *_a: wrote.append("share"))
-
-    class Guest057:
-        def query(self, what: list[str], log_fh: object = None) -> dict[str, object]:
-            return {"version": {"version": "0.57.2", "tag": "v0.57.2"}}
-
-    src = push_mod.Source("conf", tmp_path, "h.conf")
-    inst: Any = object()
-    guest: Any = Guest057()
-    with pytest.raises(LoudFailure, match="reads only Lua"):
-        push_mod.push_source(inst, guest, src, open(os.devnull, "w"))
-    assert wrote == []
+    monkeypatch.setattr(cli_mod, "build_activation", no_build)
+    monkeypatch.setattr(cli_mod, "run_pre_build", no_build)
+    conf = tmp_path / "some.conf"
+    conf.write_text("")
+    with pytest.raises(LoudFailure, match="Lua config") as exc:
+        cli_mod.resolve_activation(
+            Project(root=tmp_path),
+            config=str(conf),
+            home_attr=None,
+            no_home=True,
+            overrides=[],
+            resolution="1280x800",
+            scale=1.0,
+            variables={},
+            log_fh=open(os.devnull, "w"),
+        )
+    assert exc.value.code == 1

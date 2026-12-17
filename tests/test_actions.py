@@ -4,9 +4,8 @@ from hyprvm.actions import check_condition, default_actions, validate_actions
 from hyprvm.common import LoudFailure
 
 
-def test_default_actions_spell_per_flavour() -> None:
-    assert default_actions(lua=False)[1]["dispatch"] == "movefocus l"
-    assert "hl.dsp.focus" in default_actions(lua=True)[1]["dispatch"]
+def test_default_actions_are_lua() -> None:
+    assert "hl.dsp.focus" in default_actions()[1]["dispatch"]
 
 
 def test_check_condition_clients() -> None:
