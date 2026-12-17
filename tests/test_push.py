@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -96,6 +97,8 @@ def test_push_refuses_conf_on_lua_only_hyprland(tmp_path: Path, monkeypatch: pyt
             return {"version": {"version": "0.57.2", "tag": "v0.57.2"}}
 
     src = push_mod.Source("conf", tmp_path, "h.conf")
+    inst: Any = object()
+    guest: Any = Guest057()
     with pytest.raises(LoudFailure, match="reads only Lua"):
-        push_mod.push_source(object(), Guest057(), src, open(os.devnull, "w"))  # type: ignore[arg-type]
+        push_mod.push_source(inst, guest, src, open(os.devnull, "w"))
     assert wrote == []
