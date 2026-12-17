@@ -220,6 +220,7 @@ def test_push_runs_restart_and_boot_does_not(tmp_path: Path, monkeypatch: pytest
     calls: list[str] = []
     monkeypatch.setattr(push_mod, "write_share", lambda *_a: None)
     monkeypatch.setattr(push_mod, "link_home", lambda *_a: None)
+    monkeypatch.setattr(push_mod, "check_conf_supported", lambda *_a: None)
     monkeypatch.setattr(push_mod, "check_dispatch_output", lambda *_a: None)
     monkeypatch.setattr(push_mod, "hypr_config_errors", lambda *_a: [])
     monkeypatch.setattr(push_mod.time, "sleep", lambda _s: None)

@@ -83,3 +83,19 @@ def test_conf_unsupported_from_0_57() -> None:
         why = conf_unsupported(v)
         assert why is not None
         assert "Lua" in why and "--nixpkgs" in why
+
+
+def test_push_refuses_conf_on_lua_only_hyprland(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hyprvm.push as push_mod
+
+    wrote: list[str] = []
+    monkeypatch.setattr(push_mod, "write_share", lambda *_a: wrote.append("share"))
+
+    class Guest057:
+        def query(self, what: list[str], log_fh: object = None) -> dict[str, object]:
+            return {"version": {"version": "0.57.2", "tag": "v0.57.2"}}
+
+    src = push_mod.Source("conf", tmp_path, "h.conf")
+    with pytest.raises(LoudFailure, match="reads only Lua"):
+        push_mod.push_source(object(), Guest057(), src, open(os.devnull, "w"))  # type: ignore[arg-type]
+    assert wrote == []
