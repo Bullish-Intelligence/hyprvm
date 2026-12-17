@@ -19,7 +19,7 @@ import typer
 import hyprvm
 
 from . import asserts
-from .actions import load_actions, run_actions
+from .actions import load_actions, run_actions, validate_actions
 from .common import (
     DEFAULT_BOOT_TIMEOUT_S,
     DEFAULT_VM_NAME,
@@ -44,6 +44,7 @@ from .imgdiff import assert_nonblank, image_diff
 from .keys import press, type_text
 from .nixbuild import ensure_keypair, ensure_vm_image, has_home_configurations
 from .push import ConfigErrors, Source, boot_instance, build_activation, push_source, stage_source
+from .scenario import DEFAULT_FUNCTION, set_project_root
 from .tour import load_tour, run_tour
 from .vm import (
     Qmp,
@@ -495,6 +496,7 @@ def shot(
 def _shot_actions(path: Path | None, name: str, actions: str) -> None:
     def body(out_base: Path, rec: RunRecord, log_fh: Any) -> None:
         inst = load_instance(name)
+        set_project_root(Path(inst.flake) if inst.flake else None)
         acts = load_actions(actions, inst.hypr_mode)
         inst.log_path = out_base / "run.log"
         vm = new_vm_rec(inst.name, inst.ssh_port, True, inst.log_path, inst.qemu_log)
@@ -542,6 +544,47 @@ def keys(
         print(f"sent {len(combos or [])} combo(s){' and text' if type_ is not None else ''} to {name!r}")
 
     quick(body)
+
+
+@app.command(name="scenario")
+def scenario_cmd(
+    file: Annotated[Path, typer.Argument(help="Scenario file (Python).")],
+    name: NameOpt = DEFAULT_VM_NAME,
+    function: Annotated[str, typer.Option("--function", help="Function to call with the handle.")] = DEFAULT_FUNCTION,
+    var: Annotated[
+        list[str] | None, typer.Option("--var", help="KEY=VALUE for `g.vars` in the scenario (repeatable).")
+    ] = None,
+    out: OutOpt = None,
+) -> None:
+    """Run a scenario against a running VM. Print each check, a summary, and the run folder (shots and logs)."""
+
+    def body(out_base: Path, rec: RunRecord, log_fh: Any) -> None:
+        path = file.expanduser().resolve()
+        step: dict[str, Any] = {
+            "name": path.stem,
+            "scenario": str(path),
+            "function": function,
+            "vars": parse_vars(var, "--var"),
+            "shot": False,
+        }
+        validate_actions([step], "scenario")
+        inst = load_instance(name)
+        set_project_root(Path(inst.flake) if inst.flake else None)
+        inst.log_path = out_base / "run.log"
+        vm = new_vm_rec(inst.name, inst.ssh_port, True, inst.log_path, inst.qemu_log)
+        rec.m["vms"].append(vm)
+        guest = inst.guest()
+        if not guest.ensure_master():
+            raise LoudFailure(f"cannot reach VM {name!r} over ssh", EXIT_VM)
+        qmp = Qmp(inst.qmp_sock, timeout=10)
+        attach_gpu_capture(qmp, inst, guest)
+        try:
+            run_actions(out_base, [step], inst, guest, qmp, log_fh, vm["steps"], vm)
+        finally:
+            qmp.close()
+            print(f"run folder: {out_base}")
+
+    guarded("scenario", out, name, body)
 
 
 @app.command()
@@ -657,6 +700,7 @@ def run(
             for a in reap(log_fh):
                 print(f"reaped: {a}")
             project = load_project(flake)
+            set_project_root(project.root)
             s = vm_settings(project, resolution, scale, gpu, mem, cores)
             variables = parse_vars(var, "--var")
             targets: list[str | None] = [c.strip() for c in config.split(",") if c.strip()] if config else [None]
@@ -763,6 +807,7 @@ def tour(
     with open(log_path, "a") as log_fh:
         try:
             project = load_project(flake)
+            set_project_root(project.root)
             tr = load_tour(tour_name, project)
             for a in reap(log_fh):
                 print(f"reaped: {a}")
@@ -881,6 +926,7 @@ def gate(
             for a in reap(log_fh):
                 print(f"reaped: {a}")
             project = load_project(flake)
+            set_project_root(project.root)
             asserts.SETTINGS.baselines_dir = project.baselines_dir
             asserts.SETTINGS.assets_dir = project.assets_dir
             asserts.SETTINGS.update_baselines = update_baselines

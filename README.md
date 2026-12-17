@@ -46,6 +46,7 @@ hyprvm down
 * `shot [PATH]` writes a PNG to PATH (a `.png` file or a directory). Without PATH it writes to `~/.local/state/hyprvm/shots/`. It prints the path and fails on a blank frame (`--no-check` turns this off).
 * `shot --actions FILE` runs an action list (JSON, or Python with `ACTIONS = [...]`) and takes one shot per action.
 * `keys COMBO...` sends combos in order, for example `super+shift+h ctrl+w`. Names `super`, `ctrl`, `alt`, `shift`, `enter`, `space`, `esc`, `tab`, and arrows are mapped. Other names are QEMU key codes (`f2`, `pgup`).
+* `scenario FILE` runs a Python scenario against the running VM (see Scenario).
 * `status` lists VMs. `down` stops one (`--all` stops all). `reap` removes dead VMs and leftover scratch.
 * Name a VM with `--name` to run more than one.
 * `imgdiff A.png B.png` prints the mean difference and the percent of changed pixels.
@@ -89,7 +90,55 @@ hyprvm gate --all --update-baselines
 
 ## Actions
 
-An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
+An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `scenario` (with `function` and `vars`), `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
+
+The `scenario` key runs a Python file (see Scenario). It runs after `dispatch`, `run`, `input`, and `wait`, and before `assert`.
+
+## Scenario
+
+A gate stops at the first failed step. It cannot keep state, such as a process ID, between steps. To test an app, write a scenario: a Python file that drives the VM and records checks. A failed check does not stop the run. One run lists every failure.
+
+```python
+# scenarios/kitty.py
+def run(g):
+    g.run_ok("setsid kitty --class demo >/dev/null 2>&1 &")
+    client = g.wait("kitty window", lambda: [c for c in g.hyprctl("clients") if c["class"] == "demo"])[0]
+    g.shot("kitty-open")
+    g.check("window is mapped", client["mapped"], client["address"])
+    g.action({"dispatch": "killactive"})
+    g.wait("window gone", lambda: not g.hyprctl("clients"))
+    g.check("window closed", True)
+```
+
+Run it in a gate or on the warm VM:
+
+```sh
+hyprvm up --flake . --name dev
+hyprvm scenario scenarios/kitty.py --name dev --var app=kitty    # edit the file and run again: no reboot
+```
+
+```json
+{"name": "kitty-test", "scenario": "scenarios/kitty.py", "vars": {"app": "kitty"}}
+```
+
+* The `scenario` step has the keys `scenario` (a path), `function` (default `run`), and `vars` (an object). A relative path starts at the project root, the `--flake` directory. A missing file or a syntax error fails before the VM boots.
+* hyprvm reads the file again on each run, in a new module namespace. A helper module that the file imports is cached by Python. The folder of the file is on `sys.path` during the run.
+* hyprvm calls `run(g)` (or the `function`). `g` has these members:
+  * `g.run(cmd, *, root=False, timeout=60)` returns `(status, output)`. The command runs in the guest as the guest user, with the Wayland and Hyprland environment. With `root=True` it runs as root. `output` holds stdout and stderr. A timeout gives status 124.
+  * `g.run_ok(...)` is the same, but it returns the output and raises on a non-zero status.
+  * `g.hyprctl(*args)` runs `hyprctl -j ARGS` and returns the parsed JSON.
+  * `g.keys(*combos)` and `g.type(text)` send keys through QEMU, like the `keys` command.
+  * `g.action(step)` runs any action step (a dict, validated like a gate action), for example `{"dispatch": "workspace 2"}`. It takes no screenshot.
+  * `g.shot(name, *, check=True, settle=0.5)` takes a screenshot and returns its path. The file name is `NN-name.png`. With `check` a blank frame raises.
+  * `g.wait(desc, fn, timeout=60, step=0.25)` polls `fn` until it returns a true value, and returns that value. On timeout it raises `ScenarioFailure` with the last value.
+  * `g.check(name, ok, detail="")` records a result and prints `PASS name` or `FAIL name detail`. It returns `ok` as a bool.
+  * `g.vars` holds the `vars` of the step and the `--var` values. `g.out_dir` is the folder of the shots. `g.log(msg)` writes to the run log and the terminal.
+* An exception in the function stops the function. hyprvm records it as the failed check `scenario ran to the end` and logs the traceback. The checks that ran stay in the result.
+* The step fails when a check failed or the function raised. The exit code is 4. The code of a `LoudFailure` that the function lets pass (for example 2 for an ssh failure) wins when it is lower.
+* The result is in `manifest.json`, in the step of the VM: `scenario` (`file`, `function`, `passed`, `failed`, `summary`, `checks`, `shots`, `actions`, `error`, `out_dir`) and one entry per check in `assertions`.
+* Shots go to `<phase folder>/<step name>.scenario/`. The step takes no extra shot when it has `"shot": false`.
+
+`hyprvm scenario FILE [--name VM] [--function F] [--var KEY=VALUE] [--out DIR]` runs a scenario on a VM that `up` started. A relative `FILE` starts at the current directory. It prints each `PASS` and `FAIL` line, a summary, and the run folder. The run folder is below `~/.local/state/hyprvm/runs/`. It holds the shots, the logs, and `manifest.json`. The exit code is 0 when every check passed. A failed check gives 4. The other codes are in Exit codes.
 
 ## hyprvm.toml
 

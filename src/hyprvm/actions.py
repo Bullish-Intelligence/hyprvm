@@ -34,6 +34,7 @@ from .common import (
 from .imgdiff import StableVisible, assert_nonblank, ppm_region_rows, ppm_size, resolve_region, rows_diff_pct
 from .keys import run_input
 from .push import ConfigErrors, hypr_config_errors, real_errors, restart_hyprland
+from .scenario import PHASE_DIRS, run_scenario_step, validate_step
 from .vm import Guest, Instance, Qmp, check_dispatch_output, guest_env_prefix, probe_crash, pull_logs
 
 
@@ -90,6 +91,10 @@ def validate_actions(actions: list[dict[str, Any]], where: str = "actions") -> N
                 re.compile(v["layer"])
             except re.error as exc:
                 raise LoudFailure(f"{where}[{i}]: visible.layer is not a regex: {exc}") from exc
+        if "scenario" in act:
+            validate_step(act, f"{where}[{i}]")
+        elif {"function", "vars"} & act.keys():
+            raise LoudFailure(f"{where}[{i}]: `function` and `vars` need a `scenario` key")
         if "repeat" in act:
             if not isinstance(act["repeat"], int) or act["repeat"] < 1 or not isinstance(act.get("do"), list):
                 raise LoudFailure(f"{where}[{i}]: repeat needs an integer >= 1 and a `do` list")
@@ -358,6 +363,11 @@ def exec_action(
         for i in range(1, action["repeat"] + 1):
             for j, sub in enumerate(action["do"]):
                 exec_action(sub, f"{name}[{i}.{j}]", inst, guest, log_fh, step, iteration=i)
+    if action.get("scenario"):
+        qmp = ACTIVE_QMP.get(inst.name)
+        if qmp is None:
+            raise LoudFailure(f"{name}: QMP is not connected for this VM", EXIT_VM)
+        run_scenario_step(action, name, inst, guest, qmp, PHASE_DIRS.get(inst.name, inst.out_dir), log_fh, step)
     if action.get("assert"):
         recs = run_asserts(action["assert"], inst, guest, log_fh, iteration)
         step.setdefault("assertions", []).extend(recs)
@@ -492,6 +502,7 @@ def run_actions(
     phase_dir.mkdir(parents=True, exist_ok=True)
     shots: list[Path] = []
     ACTIVE_QMP[inst.name] = qmp
+    PHASE_DIRS[inst.name] = phase_dir
     w, h = (int(v) for v in inst.resolution.split("x"))
     for idx, action in enumerate(actions, start=1):
         name = str(action.get("name", f"{idx:02d}-action"))
