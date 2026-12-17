@@ -514,23 +514,50 @@ def instance_is_stale(inst: Instance, lock: str) -> bool:
     return True  # persistent VM: its lock holder is gone or its QEMU died
 
 
-def list_instances() -> list[Instance]:
-    out = []
+def read_state(sf: Path) -> Instance | None:
+    """Load a state file. Return None when it does not load: bad JSON, an unknown field, or a missing field.
+    hyprvm does not read the state files of older versions."""
+    try:
+        return Instance.from_dict(json.loads(sf.read_text()))
+    except OSError, ValueError, TypeError, KeyError, AttributeError:
+        return None
+
+
+def scan_state() -> tuple[list[Instance], list[Path]]:
+    """Read every state file. Return the VMs that load and the paths of the state files that do not."""
+    insts: list[Instance] = []
+    bad: list[Path] = []
     root = vms_dir()
     if not root.is_dir():
-        return out
+        return insts, bad
     for d in sorted(root.iterdir()):
         sf = d / "state.json"
-        if sf.is_file():
-            out.append(Instance.from_dict(json.loads(sf.read_text())))
-    return out
+        if not sf.is_file():
+            continue
+        inst = read_state(sf)
+        if inst is None:
+            bad.append(sf)
+        else:
+            insts.append(inst)
+    return insts, bad
+
+
+def list_instances() -> list[Instance]:
+    return scan_state()[0]
+
+
+def list_unreadable() -> list[Path]:
+    """The state files that do not load. Each one is an unreadable VM."""
+    return scan_state()[1]
 
 
 def load_instance(name: str) -> Instance:
     sf = vms_dir() / name / "state.json"
     if not sf.is_file():
         raise LoudFailure(f"no VM named {name!r} (no {sf}); start one with `hyprvm up --name {name}`")
-    inst = Instance.from_dict(json.loads(sf.read_text()))
+    inst = read_state(sf)
+    if inst is None:
+        raise LoudFailure(f"the state file {sf} does not load; run `hyprvm reap` to remove it", EXIT_VM)
     if not inst.qemu_alive():
         raise LoudFailure(f"VM {name!r} is not running (stale state); run `hyprvm reap` then `hyprvm up`", EXIT_VM)
     return inst
@@ -750,6 +777,20 @@ def reap(log_fh) -> list[str]:
             teardown_instance(inst, None, log_fh)
             if lock == "free":
                 _drop_lock_file(inst.name)  # still ours: a waiting claimer reopens the file
+    for sf in list_unreadable():
+        name = sf.parent.name
+        scratch = scratch_root() / f"hyprvm-{name}"
+        known_shm.add(str(scratch))
+        with reap_claim(name) as lock:
+            if lock == "held":
+                continue  # a live process holds this name
+            actions.append(f"unreadable VM {name}: state file {sf} does not load; removing state + scratch")
+            for pid in pids_mentioning(str(scratch)):
+                actions.append(f"unreadable VM {name}: killing pid {pid}")
+                kill_group(pid, signal.SIGKILL)
+            shutil.rmtree(scratch, ignore_errors=True)
+            shutil.rmtree(sf.parent, ignore_errors=True)
+            _drop_lock_file(name)
     for d in sorted(scratch_root().glob("hyprvm-*")):
         if str(d) in known_shm or not d.is_dir() or (d / "KEEP").exists():
             continue

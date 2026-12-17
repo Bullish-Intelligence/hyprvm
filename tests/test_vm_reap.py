@@ -9,8 +9,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
-from hyprvm import vm
+from hyprvm import cli, vm
 from hyprvm.common import ORPHAN_SHM_MIN_AGE_S, LoudFailure, vms_dir
 
 
@@ -181,3 +182,80 @@ def test_a_state_file_with_an_unknown_field_is_refused(env: Path) -> None:
     data["future_field"] = 1
     with pytest.raises(TypeError, match="future_field"):
         vm.Instance.from_dict(data)
+
+
+def _break_state(inst: vm.Instance, how: str) -> None:
+    """Write a state file that does not load."""
+    data = json.loads(inst.state_file.read_text())
+    if how == "unknown":
+        data["hypr_mode"] = "conf"  # a field of hyprvm 0.1.1
+    elif how == "missing":
+        del data["ssh_port"]
+    elif how == "path":
+        del data["sock_dir"]
+    inst.state_file.write_text("{not json" if how == "json" else json.dumps(data))
+
+
+_BREAKS = ["unknown", "missing", "path", "json"]
+
+
+@pytest.mark.parametrize("how", _BREAKS)
+def test_a_state_file_that_does_not_load_is_unreadable(env: Path, how: str) -> None:
+    inst = _make(env, "old")
+    _break_state(inst, how)
+    assert vm.read_state(inst.state_file) is None
+    assert vm.list_instances() == []
+    assert vm.list_unreadable() == [inst.state_file]
+    with pytest.raises(LoudFailure, match="does not load") as exc:
+        vm.load_instance("old")
+    assert exc.value.code == vm.EXIT_VM
+
+
+@pytest.mark.parametrize("how", _BREAKS)
+def test_status_lists_an_unreadable_vm_with_its_path(env: Path, how: str) -> None:
+    inst = _make(env, "old")
+    good = _make(env, "good")
+    _break_state(inst, how)
+    runner = CliRunner()
+    text = runner.invoke(cli.app, ["status"])
+    assert text.exit_code == 0
+    assert "UNREADABLE" in text.output
+    assert str(inst.state_file) in text.output
+    assert "good" in text.output
+    rows = json.loads(runner.invoke(cli.app, ["status", "--json"]).output)
+    assert {r["name"]: r["state"] for r in rows} == {"old": "UNREADABLE", "good": "STALE"}
+    assert next(r for r in rows if r["name"] == "old")["path"] == str(inst.state_file)
+    assert good.state_file.is_file()
+
+
+def test_down_names_the_state_file_that_does_not_load(env: Path) -> None:
+    inst = _make(env, "old")
+    _break_state(inst, "unknown")
+    result = CliRunner().invoke(cli.app, ["down", "--name", "old"])
+    assert result.exit_code == vm.EXIT_SETUP
+    assert "hyprvm reap" in result.output
+
+
+@pytest.mark.parametrize("how", _BREAKS)
+def test_reap_removes_an_unreadable_vm_and_its_scratch(env: Path, how: str) -> None:
+    inst = _make(env, "old")
+    _break_state(inst, how)
+    _drop_own_lock("old")
+    actions = vm.reap(sys.stdout)
+    assert any("unreadable VM old" in a for a in actions)
+    assert not inst.sock_dir.exists()
+    assert not inst.run_dir.exists()
+    assert not vm.lock_path("old").exists()
+
+
+def test_reap_keeps_an_unreadable_vm_that_a_live_lock_holds(env: Path) -> None:
+    inst = _make(env, "old")
+    _break_state(inst, "unknown")
+    _drop_own_lock("old")
+    holder = _Holder(env, "old")
+    try:
+        assert vm.reap(sys.stdout) == []
+        assert inst.sock_dir.is_dir()
+        assert inst.state_file.is_file()
+    finally:
+        holder.stop()

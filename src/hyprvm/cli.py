@@ -63,6 +63,7 @@ from .vm import (
     attach_gpu_capture,
     install_signal_handlers,
     list_instances,
+    list_unreadable,
     load_instance,
     make_instance,
     pull_logs,
@@ -699,6 +700,10 @@ def down(
     if not all_:
         insts = [i for i in insts if i.name == name]
         if not insts:
+            bad = next((p for p in list_unreadable() if p.parent.name == name), None)
+            if bad is not None:
+                print(f"the state file {bad} does not load; run `hyprvm reap` to remove it", file=sys.stderr)
+                raise typer.Exit(EXIT_SETUP)
             print(f"no VM named {name!r}", file=sys.stderr)
             raise typer.Exit(EXIT_SETUP)
     rc = EXIT_OK
@@ -728,9 +733,14 @@ def status(as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] 
                 "flake": i.flake,
             }
         )
+    bad = list_unreadable()
     if as_json:
-        print(json.dumps(rows, indent=2))
-    elif not rows:
+        print(
+            json.dumps(
+                [*rows, *({"name": p.parent.name, "state": "UNREADABLE", "path": str(p)} for p in bad)], indent=2
+            )
+        )
+    elif not rows and not bad:
         print("no VMs")
     else:
         for r in rows:
@@ -738,6 +748,8 @@ def status(as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] 
                 f"{r['name']:<28} {r['state']:<8} pid={r['qemu_pid']} ssh={r['ssh_port']} "
                 f"up={r['uptime_s']}s owner={r['owner']}"
             )
+        for p in bad:
+            print(f"{p.parent.name:<28} UNREADABLE {p} (run `hyprvm reap` to remove it)")
 
 
 @app.command(name="reap")
