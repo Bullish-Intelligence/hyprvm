@@ -148,11 +148,11 @@ def hook_project(tmp_path: Path, hook: str) -> Project:
 
 def run_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    conf = tmp_path / "hypr"
-    conf.mkdir()
-    (conf / "main.lua").write_text("")
+    cfg = tmp_path / "hypr"
+    cfg.mkdir()
+    (cfg / "main.lua").write_text("")
     project = hook_project(tmp_path, 'env | grep "^HYPRVM_" | sort > "$HYPRVM_ROOT/hook.env"')
-    with stage_source(project, config=str(conf), resolution="1280x800", scale=1.0, log_fh=NULL, **kw):
+    with stage_source(project, config=str(cfg), resolution="1280x800", scale=1.0, log_fh=NULL, **kw):
         pass
 
 

@@ -51,7 +51,7 @@ class InstanceResult:
 
 
 def load_gate(path: str, project: Project) -> dict[str, Any]:
-    """Read and check a gate spec. A variant is {config: {mode: lua, src: <dir under assets> | home, ...}, steps}."""
+    """Read and check a gate spec. A variant is {config: {src: <dir under assets> | home, ...}, steps}."""
     p = Path(path)
     if not p.is_file():
         raise LoudFailure(f"gate spec not found: {p}")
