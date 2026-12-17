@@ -526,9 +526,12 @@ def run_actions(
             try:
                 exec_action(action, name, inst, guest, log_fh, step)
             except LoudFailure as exc:
-                if exc.code not in (EXIT_CRASH, EXIT_ASSERT, EXIT_CONFIG):
+                # A failed assertion or scenario check can follow a crash. Probe for it too.
+                # A crash code needs no probe. A config error does not come from a crash.
+                if exc.code not in (EXIT_CRASH, EXIT_CONFIG):
                     dead = probe_crash(inst, guest, log_fh)
                     if dead:
+                        log_line(log_fh, f"CRASH during {name!r}: {dead}")
                         raise LoudFailure(
                             f"compositor crash during {name!r}: {dead} (original: {str(exc).splitlines()[0][:160]})",
                             EXIT_CRASH,

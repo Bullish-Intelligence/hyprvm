@@ -190,10 +190,11 @@ hyprvm scenario scenarios/kitty.py --name dev --var app=kitty    # edit the file
   * `g.vars` holds the `vars` of the step and the `--var` values. `g.out_dir` is the folder of the shots. `g.log(msg)` writes to the run log and the terminal.
 * An exception in the function stops the function. hyprvm records it as the failed check `scenario ran to the end` and logs the traceback. The checks that ran stay in the result.
 * The step fails when a check failed or the function raised. The exit code is 4. The code of a `LoudFailure` that the function lets pass (for example 2 for an ssh failure) wins when it is lower.
+* After a failed scenario, hyprvm probes the compositor, as it does after every step. If Hyprland died or restarted, the exit code is 7, not 4. The error names the crash, and the run log has a `CRASH during` line. The check results stay in `manifest.json`.
 * The result is in `manifest.json`, in the step of the VM: `scenario` (`file`, `function`, `passed`, `failed`, `summary`, `checks`, `shots`, `actions`, `error`, `out_dir`) and one entry per check in `assertions`.
 * Shots go to `<phase folder>/<step name>.scenario/`. The step takes no extra shot when it has `"shot": false`.
 
-`hyprvm scenario FILE [--name VM] [--function F] [--var KEY=VALUE] [--out DIR]` runs a scenario on a VM that `up` started. A relative `FILE` starts at the current directory. It prints each `PASS` and `FAIL` line, a summary, and the run folder. The run folder is below `~/.local/state/hyprvm/runs/`. It holds the shots, the logs, and `manifest.json`. The exit code is 0 when every check passed. A failed check gives 4. The other codes are in Exit codes.
+`hyprvm scenario FILE [--name VM] [--function F] [--var KEY=VALUE] [--out DIR]` runs a scenario on a VM that `up` started. A relative `FILE` starts at the current directory. It prints each `PASS` and `FAIL` line, a summary, and the run folder. The run folder is below `~/.local/state/hyprvm/runs/`. It holds the shots, the logs, and `manifest.json`. The exit code is 0 when every check passed. A failed check gives 4, unless Hyprland crashed during the scenario: then it gives 7. The other codes are in Exit codes.
 
 ## hyprvm.toml
 
@@ -289,7 +290,7 @@ Press Ctrl-C during `run`, `tour`, or `gate` to stop the VMs. `up` VMs stay unti
 | 4 | assertion failed |
 | 5 | readiness timeout |
 | 6 | blank or invisible screenshot |
-| 7 | compositor crash |
+| 7 | compositor crash (also after a failed assertion or scenario check) |
 | 8 | internal error |
 
 ## Development
