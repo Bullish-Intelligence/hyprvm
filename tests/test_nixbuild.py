@@ -52,3 +52,10 @@ def test_pick_home_attr() -> None:
     assert pick_home_attr(["a", "me"], "me") == "me"
     with pytest.raises(LoudFailure):
         pick_home_attr(["a", "b"], "me")
+
+
+def test_login_script_starts_hyprland_through_start_hyprland_with_the_lua_entry() -> None:
+    txt = configuration_nix("ssh-ed25519 AAA", 1024)
+    assert "exec start-hyprland -- --config /mnt/host/hypr/_vm_entry.lua" in txt
+    assert "exec Hyprland" not in txt
+    assert "hyprland.conf" not in txt

@@ -385,11 +385,12 @@ def link_home(guest: Guest, log_fh: Any = None) -> None:
 
 
 def restart_hyprland(inst: Instance, guest: Guest, log_fh: Any, timeout: float = 60.0) -> None:
-    """Stop the compositor. The autologin getty starts the login shell again, which starts Hyprland.
+    """Stop the compositor with a clean exit. SIGTERM to start-hyprland stops Hyprland and ends the login shell.
+    The autologin getty then starts the login shell again, which starts Hyprland with your config.
     Wait for a new instance signature to answer."""
     old = hypr_sig(guest)
     log_line(log_fh, f"RESTART: Hyprland (old sig {old!r})")
-    guest.run_rc("pkill -TERM -f '[H]yprland --config'", timeout=10)
+    guest.run_rc("pkill -TERM -x start-hyprland", timeout=10)
     deadline = time.time() + timeout
     while time.time() < deadline:
         time.sleep(1.0)

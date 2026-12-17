@@ -117,6 +117,7 @@ def configuration_nix(pubkey: str, mem: int) -> str:
 
   # The autologin shell on tty1 waits for the 9p share, links the staged home, and starts Hyprland.
   # The entry file is the Lua entry that the host pushed. Hyprland 0.57 and newer read only Lua.
+  # start-hyprland is the watchdog that Hyprland expects. Without it Hyprland shows a warning on screen.
   programs.bash.loginShellInit = ''
     if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
       sudo mkdir -p {m}
@@ -132,7 +133,7 @@ def configuration_nix(pubkey: str, mem: int) -> str:
         echo "hyprvm: FATAL: no hypr/{LUA_ENTRY} appeared on {m}" >&2
         exit 1
       fi
-      exec Hyprland --config {m}/hypr/{LUA_ENTRY}
+      exec start-hyprland -- --config {m}/hypr/{LUA_ENTRY}
     fi
   '';
 

@@ -10,7 +10,7 @@ hyprvm needs Hyprland 0.57 or newer with a Lua config.
 
 1. hyprvm builds a small NixOS VM image from your `nixpkgs` pin. The image holds Hyprland, kitty, grim, and wf-recorder. A guest module of your project can add more.
 2. hyprvm builds your Home Manager activation without activating it. The guest sees the host `/nix/store`, so the apps of your home are on the guest `PATH`.
-3. QEMU runs headless. Hyprland is the only compositor in the guest and uses a virtio-gpu output.
+3. QEMU runs headless. Hyprland is the only compositor in the guest and uses a virtio-gpu output. The guest starts it with `start-hyprland`, as Hyprland expects. If Hyprland crashes, `start-hyprland` starts it again in safe mode (without your config). hyprvm sees the new instance signature and reports a crash (exit code 7).
 4. Host and guest share one directory over 9p (`/mnt/host`). `push` writes the config there and runs `hyprctl reload`.
 5. QMP (the QEMU control socket) takes screenshots and sends keys. One ssh connection per VM carries the `hyprctl` calls.
 

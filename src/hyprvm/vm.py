@@ -857,7 +857,8 @@ def pull_logs(inst: Instance, guest: Guest, vm: dict[str, Any] | None, log_fh: A
 
 def probe_crash(inst: Instance, guest: Guest, log_fh) -> str | None:
     """None if the compositor answers; else a description of how it is dead. A compositor
-    that died and was respawned by the getty shows up as a changed instance signature."""
+    that crashed and was started again shows up as a changed instance signature. start-hyprland starts it
+    again in safe mode (it does not load the config), and the getty starts it after a clean exit."""
 
     def restarted() -> str | None:
         try:
@@ -890,7 +891,7 @@ def probe_crash(inst: Instance, guest: Guest, log_fh) -> str | None:
         time.sleep(1.0)
     try:
         q = guest.run_rc(
-            "(pgrep -f '[H]yprland --config' >/dev/null && echo proc=alive || echo proc=gone); "
+            "(pgrep -f '[H]yprland .*--config' >/dev/null && echo proc=alive || echo proc=gone); "
             "ls \"$HOME/.cache/hyprland\" 2>/dev/null | grep -i crash | sed 's/^/crashreport=/'",
             timeout=10,
         )
