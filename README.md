@@ -54,6 +54,7 @@ hyprvm down
 * `scenario FILE` runs a Python scenario against the running VM (see Scenario).
 * `move X Y` moves the pointer. `click X Y` moves and clicks (`--button left|right|middle`, `--double`). `scroll N` turns the wheel: a negative `N` scrolls up, a positive `N` scrolls down (`--at X Y` moves first). Run `hyprvm scroll -3` as is: the command accepts a negative number. See [Pointer input](#pointer-input).
 * `status` lists VMs. `down` stops one (`--all` stops all). `reap` removes dead VMs and leftover scratch.
+* hyprvm reads only the state files of its own version. A state file that does not load (bad JSON, an unknown field, or a missing field) makes an unreadable VM. `status` lists it as `UNREADABLE` with the path of the file. `reap` removes it and its scratch when no live process holds the name. `down` and the other commands refuse it and name the file.
 * Name a VM with `--name` to run more than one. A name has one owner: a second `up`, `tour`, or `gate` with the same name fails with "already starting or running".
 * `reap` never removes a VM that is still booting. Each VM holds a lock (`~/.local/state/hyprvm/vms/.<name>.lock`) from the claim of its name until it is up or torn down. The OS drops the lock when the process dies, so `reap` still removes the VM of a crashed `up`. A VM with no lock file has no holder: `reap` removes it unless its QEMU or its owner lives.
 * `imgdiff A.png B.png` prints the mean difference and the percent of changed pixels.
@@ -151,7 +152,7 @@ Options: `hold_ms` (how long a click holds the button, default 60) and `gap_ms` 
 {"name": "open-tab", "pointer": [{"click": [40, 120]}, {"scroll": 3, "at": [400, 300]}]}
 ```
 
-A `pointer` action keeps the pointer where it is for the shot. Other actions park the pointer in the last pixel before the shot, as before.
+A `pointer` action keeps the pointer where it is for the shot. Other actions park the pointer in the last pixel before the shot.
 
 ## Scenario
 
@@ -288,7 +289,7 @@ Press Ctrl-C during `run`, `tour`, or `gate` to stop the VMs. `up` VMs stay unti
 | Code | Meaning |
 | --- | --- |
 | 0 | ok |
-| 1 | usage or setup (bad arguments, build failure, rejected dispatch) |
+| 1 | usage or setup (bad arguments, a pointer position outside the screen, build failure, rejected dispatch) |
 | 2 | VM boot or ssh failure |
 | 3 | config error (`configerrors` is not empty) |
 | 4 | assertion failed |
