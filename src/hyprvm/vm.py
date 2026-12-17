@@ -30,7 +30,6 @@ from .common import (
     EXIT_SETUP,
     EXIT_VM,
     GUEST_USER,
-    LEGACY_BOOT_GRACE_S,
     LOCK_WAIT_S,
     MOUNT_POINT,
     ORPHAN_SHM_MIN_AGE_S,
@@ -393,8 +392,7 @@ class Instance:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Instance:
-        names = {f.name for f in dataclasses.fields(cls)}
-        d = {k: v for k, v in d.items() if k in names}  # a state file of another hyprvm version may differ
+        d = dict(d)
         for k in _PATH_FIELDS:
             d[k] = Path(d[k])
         return cls(**d)
@@ -486,15 +484,13 @@ def release_vm_lock(name: str) -> None:
 @contextlib.contextmanager
 def reap_claim(name: str) -> Generator[str]:
     """Look at the lock of a VM name for reap. Yield "held" (a live process has it), "free" (this hyprvm made
-    the VM and its holder is gone), or "legacy" (no lock file: an older hyprvm made the VM). While the block
-    runs, a "free" lock stays ours, so nobody can claim the name during the teardown."""
+    the VM and its holder is gone). A name with no lock file has no holder, so it is "free" too: this call
+    makes the file. While the block runs, a "free" lock stays ours, so nobody can claim the name during the
+    teardown."""
     with _LOCK_GUARD:
         ours = name in _HELD_LOCKS
     if ours:
         yield "held"
-        return
-    if not lock_path(name).exists():
-        yield "legacy"
         return
     fh = _open_lock(name)
     if fh is None:
@@ -506,16 +502,15 @@ def reap_claim(name: str) -> Generator[str]:
         fh.close()
 
 
-def instance_is_stale(inst: Instance, lock: str, now: float | None = None) -> bool:
-    """Decide whether reap may remove a VM. A held lock, a live owner, or a live QEMU keep it."""
+def instance_is_stale(inst: Instance, lock: str) -> bool:
+    """Decide whether reap may remove a VM. A held lock, a live owner, or a live QEMU keep it.
+    A VM with no live holder, owner, or QEMU is stale. This includes a VM with no lock file."""
     if lock == "held":
         return False  # booting: scratch exists, QEMU pid is not saved yet
     if inst.owner_pid is not None:
         return not inst.owner_alive()  # run-owned VM: stale when the owner died
     if inst.qemu_alive():
         return False
-    if inst.pid is None and lock == "legacy":  # `up` of an older hyprvm: no lock to ask, so use its age
-        return (now or time.time()) - inst.started > LEGACY_BOOT_GRACE_S
     return True  # persistent VM: its lock holder is gone or its QEMU died
 
 
@@ -746,7 +741,7 @@ def reap(log_fh) -> list[str]:
     for inst in list_instances():
         known_shm.add(str(inst.sock_dir))
         with reap_claim(inst.name) as lock:
-            if not instance_is_stale(inst, lock, now):
+            if not instance_is_stale(inst, lock):
                 continue
             q = inst.qemu_alive()
             actions.append(

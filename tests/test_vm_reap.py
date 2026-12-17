@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyprvm import vm
-from hyprvm.common import LEGACY_BOOT_GRACE_S, ORPHAN_SHM_MIN_AGE_S, LoudFailure, vms_dir
+from hyprvm.common import ORPHAN_SHM_MIN_AGE_S, LoudFailure, vms_dir
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ def test_reap_keeps_a_booting_vm_of_a_live_process(env: Path) -> None:
     """The race: scratch and state exist, no QEMU pid yet, and the creating process lives."""
     inst = _make(env, "boot")
     assert inst.pid is None
-    inst.started = time.time() - 10 * LEGACY_BOOT_GRACE_S  # age must not matter: the lock decides
+    inst.started = time.time() - 3600  # age must not matter: the lock decides
     inst.save()
     _backdate(inst)
     _drop_own_lock("boot")  # reap runs in another process, so a child holds the lock
@@ -124,24 +124,19 @@ def test_reap_removes_a_run_vm_whose_owner_died(env: Path) -> None:
     assert not inst.sock_dir.exists()
 
 
-def test_reap_keeps_a_run_vm_with_a_live_owner_and_no_lock(env: Path) -> None:
-    """An older hyprvm wrote this VM: no lock file, but the owner process lives."""
-    inst = _make(env, "legacy-owner", owner=True)
-    _drop_own_lock("legacy-owner")
-    vm.lock_path("legacy-owner").unlink()
+def test_reap_keeps_a_run_vm_with_a_live_owner_and_no_lock_holder(env: Path) -> None:
+    inst = _make(env, "live-owner", owner=True)
+    _drop_own_lock("live-owner")
     assert vm.reap(sys.stdout) == []
     assert inst.sock_dir.is_dir()
 
 
-def test_reap_keeps_a_young_booting_vm_of_an_older_hyprvm(env: Path) -> None:
-    """No lock file, no QEMU pid: keep it for the grace period, then reap it."""
-    inst = _make(env, "legacy-up")
-    _drop_own_lock("legacy-up")
-    vm.lock_path("legacy-up").unlink()
-    assert vm.reap(sys.stdout) == []
-    inst.started = time.time() - LEGACY_BOOT_GRACE_S - 10
-    inst.save()
-    assert vm.reap(sys.stdout)
+def test_reap_removes_a_vm_with_no_lock_file(env: Path) -> None:
+    """A VM with no lock file has no holder. With no live QEMU it is stale, whatever its age."""
+    inst = _make(env, "nolock")
+    _drop_own_lock("nolock")
+    vm.lock_path("nolock").unlink()
+    assert any("stale VM nolock" in a for a in vm.reap(sys.stdout))
     assert not inst.sock_dir.exists()
 
 
@@ -180,8 +175,9 @@ def test_make_instance_refuses_an_existing_vm(env: Path) -> None:
         _make(env, "exists")
 
 
-def test_a_state_file_with_an_unknown_field_loads(env: Path) -> None:
+def test_a_state_file_with_an_unknown_field_is_refused(env: Path) -> None:
     inst = _make(env, "fields")
     data = json.loads(inst.state_file.read_text())
     data["future_field"] = 1
-    assert vm.Instance.from_dict(data).name == inst.name
+    with pytest.raises(TypeError, match="future_field"):
+        vm.Instance.from_dict(data)
