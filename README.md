@@ -45,6 +45,7 @@ hyprvm down
 
 * `up` takes `--flake PATH` (default: the current directory). It builds `homeConfigurations.<attr>` of that flake. `--home-attr` picks the attribute. Without it hyprvm uses the only home, or the home named like `$USER`.
 * `up --config PATH` boots a Lua config directory instead of the config of the home. The directory needs `main.lua` or `hyprland.lua`. The home still supplies the apps. Add `--no-home` to skip the home build.
+* `--config` is optional in a project whose `hyprvm.toml` sets `[paths] hypr`. `up`, `push`, `tour`, `run`, and `gate` then use that directory. `--config` still wins. See [hyprvm.toml](#hyprvmtoml).
 * hyprvm checks the config on the host. A `--config` that is not a directory with a Lua entry file, or a home with no `hypr/main.lua` or `hypr/hyprland.lua`, fails with exit code 1 before any build or boot.
 * `push` reuses the home of `up`. Add `--rebuild` to build it again. `--overlay DIR` copies files over the staged Lua config.
 * `push` also builds and swaps the app when `hyprvm.toml` has an `[app]` table. Add `--no-app` to skip it (see "The app").
@@ -100,12 +101,14 @@ hyprvm push --config hypr                     # builds again, swaps the link, ru
 hyprvm push --config hypr --no-app            # reload the config only
 ```
 
-* A project with no home needs `--config` on each `push`.
+* A project with no home needs a config directory on each `up` and `push`. Set `[paths] hypr` in `hyprvm.toml` to give it once (see [hyprvm.toml](#hyprvmtoml)).
 * `up`, `push`, `tour`, `run`, and `gate` build the package with `nix build` in the flake root. A failed build stops the command with exit code 1. The log of the run holds the store path (`APP: store path ...`).
 * hyprvm then runs `sudo ln -sfn <store path> <link>` in the guest. It does this in the login shell, before Hyprland starts. A Hyprland config can use `<link>/bin/myapp` in `exec-once` and in rules. It sees the new build after each boot, and after each `push` (the link changes while the VM runs).
 * At boot, hyprvm does not run `restart`. The Hyprland config starts the app (an exec rule, so that Hyprland can match the window to the process by its process ID).
 * `restart` runs on `push` only (and on the second and later variants of a gate), after the link and the reload. It runs in the guest, as the guest user, with the Wayland and Hyprland environment (`WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR`). The command must stop the old copy of the app and start a new one.
 * `restart` must detach the app (`setsid app >/dev/null 2>&1 &`). Otherwise the command waits for the app, and hyprvm stops it after 60 s with an error. A non-zero exit status stops the command with exit code 1. The log of the run holds the output of the command.
+* A TOML basic string (`"..."`) reads a backslash as an escape. A `restart` with a backslash, for example in a regular expression, needs a literal string: `restart = '''pkill -f "my\.app"; setsid ...'''`.
+* `pkill -f PATTERN` inside `restart` also matches the shell that runs `restart`, because that shell holds the pattern in its command line. The shell kills itself. Write one character of the pattern in brackets: `pkill -f "[m]yapp"`.
 * Without `restart`, hyprvm swaps the link and does nothing else.
 
 ### The nixpkgs pin
@@ -273,12 +276,15 @@ gates = "gates"
 assets = "."                           # base of `src`, `overlay`, `files`, and `schema` in gate specs; default: parent of gates
 baselines = "baselines"                # default: <assets>/baselines
 plugin = "gate_asserts.py"             # extra assertion kinds
+hypr = "vm/hypr"                       # default Lua config directory when a command gets no --config
 
 [app]
 package = ".#default"                  # flake installable of the project; hyprvm builds it on the host
 link = "/run/hyprvm/app"               # guest path that points at the store path; default: /run/hyprvm/app
 restart = "pkill -x myapp; setsid myapp >/dev/null 2>&1 &"   # optional guest command that starts the app again
 ```
+
+`[paths] hypr` is a Lua config directory, relative to the project root. It needs `main.lua` or `hyprland.lua`, and hyprvm checks it on the host like `--config`. `up`, `push`, `tour`, and `run` use it when `--config` is absent. A gate variant uses it when its `config` has no `src`. With a home, the directory replaces the `hypr` directory of the home, as `--config` does.
 
 `[app]` needs `package`. `link` is an absolute path of letters, digits, `_`, `.`, and `-`. `restart` is optional.
 
