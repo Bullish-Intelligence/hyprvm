@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import codecs
 import contextlib
 import dataclasses
 import fcntl
@@ -20,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from .common import (
     DEFAULT_CORES,
@@ -165,6 +166,16 @@ def guest_env_prefix() -> str:
     )
 
 
+def guest_shell(cmd: str, *, root: bool = False, merge: bool = False) -> str:
+    """The remote shell text that runs `cmd` as the guest user, with the Wayland and Hyprland environment.
+
+    With `root`, the command runs through `sudo -n`. With `merge`, stderr goes to stdout.
+    `Handle.run` of a scenario and `hyprvm exec` both use this text.
+    """
+    body = f"sudo -n sh -c {shlex.quote(cmd)}" if root else f"{{ {cmd}\n}}"
+    return f"{guest_env_prefix()} {body}{' 2>&1' if merge else ''}"
+
+
 class Guest:
     """SSH access to one VM through a single ControlMaster connection."""
 
@@ -288,6 +299,44 @@ class Guest:
             time.sleep(1.0)
             self.ensure_master()
         raise LoudFailure(f"ssh {remote[:80]!r} transport failed after 3 attempts: {last}", EXIT_VM)
+
+    def run_stream(self, remote: str, *, timeout: float, out: TextIO, err: TextIO) -> int:
+        """Run a remote command and copy its stdout and stderr to `out` and `err` as they arrive.
+
+        Return the exit status of the remote command, or 124 on a timeout. A status of 255 means
+        that ssh failed (or that the command itself exited 255). There is no retry: output has gone out.
+        On a timeout the ssh client stops. A remote command that ignores SIGPIPE can keep running.
+        """
+        p = subprocess.Popen(
+            self._argv("-o", "ControlMaster=no", self._target, remote),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        def pump(src: Any, dest: TextIO) -> None:
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while chunk := os.read(src.fileno(), 65536):
+                dest.write(decoder.decode(chunk))
+                dest.flush()
+            dest.write(decoder.decode(b"", final=True))
+            dest.flush()
+
+        threads = [
+            threading.Thread(target=pump, args=(p.stdout, out), daemon=True),
+            threading.Thread(target=pump, args=(p.stderr, err), daemon=True),
+        ]
+        for t in threads:
+            t.start()
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            rc = 124
+        for t in threads:
+            t.join(5)
+        return rc
 
     def hyprctl(self, args: str, log_fh=None, *, timeout: float = 20.0) -> str:
         return self.run(

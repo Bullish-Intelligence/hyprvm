@@ -45,6 +45,8 @@ EXIT_READY = 5  # readiness timeout
 EXIT_BLANK = 6  # blank or invisible screenshot
 EXIT_CRASH = 7  # compositor unreachable or dead
 EXIT_INTERNAL = 8
+EXIT_TIMEOUT = 124  # `hyprvm exec`: the command ran past --timeout (the code of coreutils `timeout`)
+SSH_FAILED = 255  # the exit status of an ssh client that failed
 
 # A blank or solid screen has very few distinct colours.
 MIN_DISTINCT_COLORS = 24

@@ -6,6 +6,7 @@ import concurrent.futures
 import contextlib
 import json
 import os
+import shlex
 import sys
 import time
 import traceback
@@ -26,8 +27,10 @@ from .common import (
     EXIT_INTERNAL,
     EXIT_OK,
     EXIT_SETUP,
+    EXIT_TIMEOUT,
     EXIT_VM,
     GPU_MODES,
+    SSH_FAILED,
     LoudFailure,
     RunRecord,
     ms_since,
@@ -61,6 +64,7 @@ from .vm import (
     Qmp,
     acquire_vm_lock,
     attach_gpu_capture,
+    guest_shell,
     install_signal_handlers,
     list_instances,
     list_unreadable,
@@ -573,6 +577,46 @@ def keys(
         finally:
             qmp.close()
         print(f"sent {len(combos or [])} combo(s){' and text' if type_ is not None else ''} to {name!r}")
+
+    quick(body)
+
+
+def exec_command_text(words: list[str]) -> str:
+    """One word is a shell string. Several words are one command: hyprvm quotes each word."""
+    if not words:
+        raise LoudFailure("exec needs a command: hyprvm exec [OPTIONS] -- CMD...", EXIT_SETUP)
+    return words[0] if len(words) == 1 else shlex.join(words)
+
+
+@app.command(name="exec")
+def exec_cmd(
+    command: Annotated[
+        list[str] | None,
+        typer.Argument(help="The command. One word is a shell string. Several words are one command with arguments."),
+    ] = None,
+    name: NameOpt = DEFAULT_VM_NAME,
+    root: Annotated[bool, typer.Option("--root", help="Run as root, through `sudo -n`.")] = False,
+    timeout: Annotated[float, typer.Option("--timeout", help="Seconds before the command stops (exit code 124).")] = 60,
+) -> None:
+    """Run a shell command in a running VM. Print its output, and exit with its exit code.
+
+    Put `--` before the command: hyprvm exec --name dev -- hyprctl -j monitors. The command runs as the
+    guest user with the Wayland and Hyprland environment, like `g.run` of a scenario.
+    """
+
+    def body() -> None:
+        text = exec_command_text(command or [])
+        inst = load_instance(name)
+        guest = inst.guest()
+        if not guest.ensure_master():
+            raise LoudFailure(f"cannot reach VM {name!r} over ssh", EXIT_VM)
+        rc = guest.run_stream(guest_shell(text, root=root), timeout=timeout, out=sys.stdout, err=sys.stderr)
+        if rc == EXIT_TIMEOUT:
+            print(f"ERROR: the command timed out after {timeout:g}s", file=sys.stderr)
+        elif rc == SSH_FAILED:
+            print("ERROR: ssh failed, or the command exited 255", file=sys.stderr)
+            rc = EXIT_VM
+        raise typer.Exit(rc)
 
     quick(body)
 

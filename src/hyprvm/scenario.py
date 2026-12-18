@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from .common import EXIT_ASSERT, EXIT_OK, EXIT_SETUP, LoudFailure, log_line, ms_since
 from .imgdiff import assert_nonblank
 from .keys import press, type_text
-from .vm import guest_env_prefix
+from .vm import guest_env_prefix, guest_shell
 
 if TYPE_CHECKING:
     from .vm import Guest, Instance, Qmp
@@ -208,8 +208,7 @@ class Handle:
         It runs as the guest user with the Wayland and Hyprland environment. With `root`, it runs as root.
         A timeout gives status 124.
         """
-        body = f"sudo -n sh -c {shlex.quote(cmd)} 2>&1" if root else f"{{ {cmd}\n}} 2>&1"
-        p = self.guest.run_rc(f"{guest_env_prefix()} {body}", timeout=float(timeout), log_fh=self._log_fh)
+        p = self.guest.run_rc(guest_shell(cmd, root=root, merge=True), timeout=float(timeout), log_fh=self._log_fh)
         out = p.stdout + (p.stderr if p.returncode == 124 else "")
         log_line(self._log_fh, f"  RUN{' (root)' if root else ''}: {cmd[:160]} -> rc={p.returncode}")
         return p.returncode, out

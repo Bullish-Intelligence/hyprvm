@@ -51,6 +51,7 @@ hyprvm down
 * `shot [PATH]` writes a PNG to PATH (a `.png` file or a directory). Without PATH it writes to `~/.local/state/hyprvm/shots/`. It prints the path and fails on a blank frame (`--no-check` turns this off).
 * `shot --actions FILE` runs an action list (JSON, or Python with `ACTIONS = [...]`) and takes one shot per action.
 * `keys COMBO...` sends combos in order, for example `super+shift+h ctrl+w`. Names `super`, `ctrl`, `alt`, `shift`, `enter`, `space`, `esc`, `tab`, and arrows are mapped. Other names are QEMU key codes (`f2`, `pgup`).
+* `exec [--name VM] [--root] [--timeout S] -- CMD...` runs a shell command in a running VM. See [Run a command](#run-a-command).
 * `scenario FILE` runs a Python scenario against the running VM (see Scenario).
 * `move X Y` moves the pointer. `click X Y` moves and clicks (`--button left|right|middle`, `--double`). `scroll N` turns the wheel: a negative `N` scrolls up, a positive `N` scrolls down (`--at X Y` moves first). Run `hyprvm scroll -3` as is: the command accepts a negative number. See [Pointer input](#pointer-input).
 * `status` lists VMs. `down` stops one (`--all` stops all). `reap` removes dead VMs and leftover scratch.
@@ -63,6 +64,23 @@ hyprvm down
 Settings of the VM: `--resolution WxH` (default 1280x800), `--scale`, `--gpu soft|virgl`, `--mem MB`, `--cores N`.
 
 Hyprland reads the config again on `hyprctl reload`, but it does not run `exec-once` again. Start apps with an action `run` item.
+
+### Run a command
+
+`exec` runs a shell command in a running VM. It replaces a hand-made ssh call with the key and port of `state.json`.
+
+```sh
+hyprvm exec --name dev -- hyprctl -j monitors
+hyprvm exec --name dev --root -- id -u        # prints 0
+hyprvm exec --name dev -- 'pgrep -a kitty | head -1'
+```
+
+* Put `--` before the command. Several words are one command: hyprvm quotes each word. One word is a shell string, so a pipe or `&&` works.
+* The command runs as the guest user, with the same Wayland and Hyprland environment as `g.run` of a scenario. `--root` runs it through `sudo -n`.
+* hyprvm prints stdout and stderr as they arrive. `exec` exits with the exit code of the command.
+* `--timeout S` (default 60) stops the ssh client after S seconds. `exec` then exits with 124. A remote command that ignores SIGPIPE can keep running in the guest.
+* An ssh failure, or a guest that does not answer, exits with 2. A command that exits 255 also gives 2, because ssh uses 255 for its own errors.
+* `exec` writes no run folder and no manifest.
 
 ### The app
 
@@ -297,6 +315,9 @@ Press Ctrl-C during `run`, `tour`, or `gate` to stop the VMs. `up` VMs stay unti
 | 6 | blank or invisible screenshot |
 | 7 | compositor crash (also after a failed assertion or scenario check) |
 | 8 | internal error |
+| 124 | `exec` only: the command ran past `--timeout` |
+
+`exec` exits with the exit code of the command, so a code from 1 to 8 can also come from the command.
 
 ## Development
 
