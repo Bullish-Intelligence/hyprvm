@@ -35,7 +35,7 @@ from .imgdiff import StableVisible, assert_nonblank, ppm_region_rows, ppm_size, 
 from .keys import run_input
 from .pointer import run_pointer, screen_of, validate_pointer
 from .push import ConfigErrors, hypr_config_errors, real_errors, restart_hyprland
-from .scenario import PHASE_DIRS, run_scenario_step, validate_step
+from .scenario import PHASE_DIRS, SPEC_VARS, run_scenario_step, validate_step
 from .vm import Guest, Instance, Qmp, check_dispatch_output, guest_env_prefix, probe_crash, pull_logs
 
 
@@ -501,13 +501,16 @@ def run_actions(
     steps: list[dict[str, Any]],
     vm: dict[str, Any] | None = None,
     logs_each: bool = True,
+    variables: dict[str, Any] | None = None,
 ) -> list[Path]:
     """Run the action sequence; each action appends a step record to `steps`
     (status/timings/shot/assertions/error) as it goes, so a failure leaves a partial record.
     After the work and before the screenshot: crash check, guest logs, then assertions have
     already run inside exec_action (assertions precede the shot so a failed assertion still
-    leaves a failure screenshot). Guest logs are pulled after every step and on failure."""
+    leaves a failure screenshot). Guest logs are pulled after every step and on failure.
+    `variables` are the `vars` of the gate spec. A scenario step gets them in `g.vars`, under its own `vars`."""
     phase_dir.mkdir(parents=True, exist_ok=True)
+    SPEC_VARS[inst.name] = dict(variables or {})
     shots: list[Path] = []
     ACTIVE_QMP[inst.name] = qmp
     PHASE_DIRS[inst.name] = phase_dir

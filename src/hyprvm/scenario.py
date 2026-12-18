@@ -38,6 +38,8 @@ RAN_TO_END = "scenario ran to the end"  # the check that records an exception of
 _ROOT: Path | None = None
 # Instance name -> folder of the running action phase. `run_actions` sets it. Scenario shots go below it.
 PHASE_DIRS: dict[str, Path] = {}
+# Instance name -> the `vars` of the gate spec. `run_actions` sets it. A scenario step starts from these.
+SPEC_VARS: dict[str, dict[str, Any]] = {}
 _COUNTER = itertools.count(1)
 
 
@@ -357,7 +359,8 @@ def run_scenario_step(
     path = resolve_path(str(action["scenario"]))
     function = str(action.get("function", DEFAULT_FUNCTION))
     log_line(log_fh, f"SCENARIO {name}: {path}::{function}")
-    g = Handle(inst, guest, qmp, out_dir / f"{_slug(name)}.scenario", log_fh, action.get("vars"), name=name, echo=echo)
+    variables = {**SPEC_VARS.get(inst.name, {}), **(action.get("vars") or {})}  # the step wins over the spec
+    g = Handle(inst, guest, qmp, out_dir / f"{_slug(name)}.scenario", log_fh, variables, name=name, echo=echo)
     t0 = time.monotonic()
     with load_scenario(path, function) as fn:
         try:

@@ -133,7 +133,7 @@ hyprvm gate --all --update-baselines
 ```
 
 * A variant has `config: {src, overlay, post_lua, files}`. `src` is a Lua directory under the `assets` path, or `home` (the built home). `files` copies host files to `/mnt/host/files/<name>`.
-* A spec may set `vars: {name: value}` (passed to the hooks as `HYPRVM_VAR_<name>`) and `resolution`.
+* A spec may set `vars: {name: value}` (passed to the hooks as `HYPRVM_VAR_<name>`, and to each scenario step in `g.vars`) and `resolution`.
 * A host gate (`"type": "host"`) runs host commands without a VM.
 * Assertion kinds: `configerrors`, `getoption`, `layer`, `no_client`, `hypr_alive`, `repl`, `guest_file`, `file_exists`, `cmd`, `any`, `pixel`, `baseline`. A plugin can add kinds (see `[paths] plugin`).
 * `getoption` with `equals_lua` or `matches_lua`, and `pixel` with `color_from`, run `luajit` (with `cjson`) in the guest. Put it in a guest module.
@@ -210,7 +210,7 @@ hyprvm scenario scenarios/kitty.py --name dev --var app=kitty    # edit the file
   * `g.shot(name, *, check=True, settle=0.5)` takes a screenshot and returns its path. The file name is `NN-name.png`. With `check` a blank frame raises.
   * `g.wait(desc, fn, timeout=60, step=0.25)` polls `fn` until it returns a true value, and returns that value. On timeout it raises `ScenarioFailure` with the last value.
   * `g.check(name, ok, detail="")` records a result and prints `PASS name` or `FAIL name detail`. It returns `ok` as a bool.
-  * `g.vars` holds the `vars` of the step and the `--var` values. `g.out_dir` is the folder of the shots. `g.log(msg)` writes to the run log and the terminal.
+  * `g.vars` holds the `vars` of the gate spec, the `vars` of the step, and the `--var` values. A later source wins: spec, then step, then `--var`. `g.out_dir` is the folder of the shots. `g.log(msg)` writes to the run log and the terminal.
 * An exception in the function stops the function. hyprvm records it as the failed check `scenario ran to the end` and logs the traceback. The checks that ran stay in the result.
 * The step fails when a check failed or the function raised. The exit code is 4. The code of a `LoudFailure` that the function lets pass (for example 2 for an ssh failure) wins when it is lower.
 * After a failed scenario, hyprvm probes the compositor, as it does after every step. If Hyprland died or restarted, the exit code is 7, not 4. The error names the crash, and the run log has a `CRASH during` line. The check results stay in `manifest.json`.

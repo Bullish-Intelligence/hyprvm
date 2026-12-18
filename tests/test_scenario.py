@@ -342,3 +342,60 @@ def test_run_scenario_step_passes_when_all_checks_pass(tmp_path: Path) -> None:
     )
     assert step["scenario"]["summary"] == "1 of 1 checks passed"
     assert step["scenario"]["function"] == "go"
+
+
+def run_vars_scenario(tmp_path: Path, action: dict[str, Any], spec_vars: dict[str, Any] | None) -> dict[str, Any]:
+    """Run a scenario step through `run_actions` and return the `g.vars` that the scenario saw."""
+    from hyprvm import actions
+
+    seen = tmp_path / "seen.json"
+    p = write(tmp_path, f"import json\n\ndef run(g):\n    open({str(seen)!r}, 'w').write(json.dumps(g.vars))\n")
+    steps: list[dict[str, Any]] = []
+    inst = cast(Any, SimpleNamespace(name="vm-vars", resolution="1280x800", scale=1.0, out_dir=tmp_path))
+    mp = pytest.MonkeyPatch()
+    mp.setattr(actions, "probe_crash", lambda *a, **k: None)
+    try:
+        actions.run_actions(
+            tmp_path / "phase",
+            [{"name": "s", "scenario": str(p), "shot": False, **action}],
+            inst,
+            cast(Any, FakeGuest()),
+            cast(Any, FakeQmp()),
+            io.StringIO(),
+            steps,
+            None,
+            logs_each=False,
+            variables=spec_vars,
+        )
+    finally:
+        mp.undo()
+    return json.loads(seen.read_text())
+
+
+def test_gate_spec_vars_reach_the_scenario(tmp_path: Path) -> None:
+    assert run_vars_scenario(tmp_path, {}, {"a": "spec", "b": 2}) == {"a": "spec", "b": 2}
+
+
+def test_step_vars_win_over_spec_vars(tmp_path: Path) -> None:
+    seen = run_vars_scenario(tmp_path, {"vars": {"b": "step", "c": 3}}, {"a": "spec", "b": "spec"})
+    assert seen == {"a": "spec", "b": "step", "c": 3}
+
+
+def test_spec_vars_do_not_leak_to_the_next_run(tmp_path: Path) -> None:
+    run_vars_scenario(tmp_path, {}, {"a": "spec"})
+    assert run_vars_scenario(tmp_path, {"vars": {"c": 1}}, None) == {"c": 1}
+
+
+def test_scenario_command_vars_are_the_step_vars(tmp_path: Path) -> None:
+    """`hyprvm scenario --var k=v` puts the values in the step `vars`: they win over any spec value."""
+    assert run_vars_scenario(tmp_path, {"vars": {"k": "cli"}}, {"k": "spec"}) == {"k": "cli"}
+
+
+def test_load_gate_rejects_bad_spec_vars(tmp_path: Path) -> None:
+    from hyprvm.config import Project
+    from hyprvm.gate import load_gate
+
+    spec = tmp_path / "g.json"
+    spec.write_text(json.dumps({"gate": "g", "vars": ["x"], "steps": [{"name": "a"}]}))
+    with pytest.raises(LoudFailure, match="vars must be an object"):
+        load_gate(str(spec), Project(root=tmp_path))

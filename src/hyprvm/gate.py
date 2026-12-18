@@ -65,6 +65,9 @@ def load_gate(path: str, project: Project) -> dict[str, Any]:
             raise LoudFailure(f"{p}: host gate needs a non-empty commands list")
         spec["_variants"] = []
         return spec
+    declared = spec.get("vars", {})
+    if not isinstance(declared, dict) or not all(isinstance(k, str) for k in declared):
+        raise LoudFailure(f"{p}: vars must be an object with string keys")
     assets = project.assets_dir
     variants = spec.get("variants") or [{"config": spec.get("config"), "steps": spec.get("steps")}]
     for i, v in enumerate(variants):
@@ -247,7 +250,17 @@ def run_gate(
                 log_line(log_fh, f"PHASE {label}: {len(variant['steps'])} steps")
                 assert qmp is not None
                 screenshots.extend(
-                    run_actions(inst.out_dir / label, variant["steps"], inst, guest, qmp, log_fh, vm["steps"], vm)
+                    run_actions(
+                        inst.out_dir / label,
+                        variant["steps"],
+                        inst,
+                        guest,
+                        qmp,
+                        log_fh,
+                        vm["steps"],
+                        vm,
+                        variables=spec.get("vars"),
+                    )
                 )
             pull_logs(inst, guest, vm, log_fh, tag="final")
             log_line(log_fh, "RESULT: OK")
