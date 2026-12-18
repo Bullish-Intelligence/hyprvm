@@ -91,6 +91,8 @@ def validate_actions(actions: list[dict[str, Any]], where: str = "actions") -> N
                 re.compile(v["layer"])
             except re.error as exc:
                 raise LoudFailure(f"{where}[{i}]: visible.layer is not a regex: {exc}") from exc
+        if act.get("wait"):
+            validate_wait(act["wait"], f"{where}[{i}].wait")
         if "scenario" in act:
             validate_step(act, f"{where}[{i}]")
         elif {"function", "vars"} & act.keys():
@@ -101,6 +103,76 @@ def validate_actions(actions: list[dict[str, Any]], where: str = "actions") -> N
             if not isinstance(act["repeat"], int) or act["repeat"] < 1 or not isinstance(act.get("do"), list):
                 raise LoudFailure(f"{where}[{i}]: repeat needs an integer >= 1 and a `do` list")
             validate_actions(act["do"], f"{where}[{i}].do")
+
+
+WAIT_KINDS = ("clients", "layer", "client", "activewindow_changed", "active", "hypr_ready", "cmd")
+WAIT_OPTIONS = {"layer": {"exclude", "absent"}, "client": {"absent"}, "cmd": {"stdout_contains"}}  # keys next to a kind
+CLIENTS_KEYS = {"class", "count", "workspace", "titled", "exact"}
+ACTIVE_KEYS = {"floating", "workspace", "class", "x", "y", "w", "h"}
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool)
+
+
+def _validate_wait_condition(c: Any, where: str) -> None:
+    """Check one condition of a `wait`: the kinds, their value types, and the option keys. Raise LoudFailure."""
+    if not isinstance(c, dict):
+        raise LoudFailure(f'{where}: a wait condition must be an object, for example {{"clients": {{"class": "kitty"}}}}')
+    kinds = [k for k in WAIT_KINDS if k in c]
+    if not kinds:
+        raise LoudFailure(f"{where}: no wait kind in {sorted(c)}; use one of {', '.join(WAIT_KINDS)}")
+    allowed = {*WAIT_KINDS, "timeout_s", *(k for kind in kinds for k in WAIT_OPTIONS.get(kind, ()))}
+    bad = sorted(set(c) - allowed)
+    if bad:
+        raise LoudFailure(f"{where}: unknown key(s) {bad} for the wait kind(s) {kinds}")
+    if "timeout_s" in c and not (_is_number(c["timeout_s"]) and c["timeout_s"] > 0):
+        raise LoudFailure(f"{where}: timeout_s must be a positive number, got {c['timeout_s']!r}")
+    if "clients" in c:
+        cl = c["clients"]
+        if not isinstance(cl, dict) or not isinstance(cl.get("class"), str):
+            raise LoudFailure(
+                f'{where}: clients must be an object with a `class` string, for example {{"class": "kitty", "count": 2}}'
+                f", got {cl!r}"
+            )
+        bad = sorted(set(cl) - CLIENTS_KEYS)
+        if bad:
+            raise LoudFailure(f"{where}: unknown clients key(s) {bad}; use {sorted(CLIENTS_KEYS)}")
+        for key in ("count", "workspace"):
+            if key in cl and not (isinstance(cl[key], int) and not isinstance(cl[key], bool) and cl[key] >= 0):
+                raise LoudFailure(f"{where}: clients.{key} must be a whole number >= 0, got {cl[key]!r}")
+        for key in ("titled", "exact"):
+            if key in cl and not isinstance(cl[key], bool):
+                raise LoudFailure(f"{where}: clients.{key} must be true or false, got {cl[key]!r}")
+    for key in ("layer", "client"):
+        if key in c and not isinstance(c[key], str):
+            raise LoudFailure(f"{where}: {key} must be a string, got {c[key]!r}")
+    if "exclude" in c and not isinstance(c["exclude"], str):
+        raise LoudFailure(f"{where}: exclude must be a string, got {c['exclude']!r}")
+    for key in ("absent", "activewindow_changed", "hypr_ready"):
+        if key in c and not isinstance(c[key], bool):
+            raise LoudFailure(f"{where}: {key} must be true or false, got {c[key]!r}")
+    if "active" in c:
+        want = c["active"]
+        if not isinstance(want, dict) or not want:
+            raise LoudFailure(f'{where}: active must be a non-empty object, for example {{"floating": true}}')
+        for k, v in want.items():
+            base = k[:-4] if k.endswith(("_min", "_max")) else k
+            if base not in ACTIVE_KEYS:
+                raise LoudFailure(f"{where}: unknown active key {k!r}; use {sorted(ACTIVE_KEYS)} (x, y, w, h take _min and _max)")
+            if k != base and (base not in ("x", "y", "w", "h") or not _is_number(v)):
+                raise LoudFailure(f"{where}: active.{k} must be a number and only x, y, w, h take _min and _max")
+    if "cmd" in c and not (isinstance(c["cmd"], str) and c["cmd"].strip()):
+        raise LoudFailure(f"{where}: cmd must be a non-empty string, got {c['cmd']!r}")
+    if "stdout_contains" in c and not isinstance(c["stdout_contains"], str):
+        raise LoudFailure(f"{where}: stdout_contains must be a string, got {c['stdout_contains']!r}")
+
+
+def validate_wait(wait: Any, where: str) -> None:
+    """Static check of the `wait` key of an action: one condition, or a list of them."""
+    conds = wait if isinstance(wait, list) else [wait]
+    for j, c in enumerate(conds):
+        _validate_wait_condition(c, where if not isinstance(wait, list) else f"{where}[{j}]")
 
 
 # --------------------------------------------------------------------------- #

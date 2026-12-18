@@ -142,9 +142,25 @@ hyprvm gate --all --update-baselines
 
 ## Actions
 
-An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `pointer` (a list of mouse items, see [Pointer input](#pointer-input)), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `scenario` (with `function` and `vars`), `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
+An action is a JSON object. The keys are: `name`, `dispatch`, `run` (shell strings or `{cmd, background}`), `input` (`{keys}`, `{type}`, `{sleep_ms}`), `pointer` (a list of mouse items, see [Pointer input](#pointer-input)), `wait` (conditions: `clients`, `layer`, `client`, `activewindow_changed`, `active`, `hypr_ready`, `{cmd}`; see [Wait conditions](#wait-conditions)), `render_ms`, `reload`, `restart_hyprland`, `sleep_ms`, `visible`, `repeat` with `do`, `scenario` (with `function` and `vars`), `assert`, and `shot`. After each step hyprvm checks that the compositor is alive.
 
 The `scenario` key runs a Python file (see Scenario). It runs after `dispatch`, `run`, `input`, and `wait`, and before `assert`.
+
+### Wait conditions
+
+`wait` is one condition (an object) or a list of conditions. Each condition has one or more kinds, with option keys next to them. hyprvm checks the shape on the host, before it boots a VM. A wrong value type or an unknown key fails with exit code 1 and names the key.
+
+| Kind | Value | Option keys |
+|---|---|---|
+| `clients` | `{"class": "kitty", "count": 2}`: `class` is required. `count` (default 1), `workspace`, `titled`, `exact`. | none |
+| `layer` | A part of a layer namespace (string). | `exclude` (string), `absent` (bool) |
+| `client` | A part of a window class (string). | `absent` (bool) |
+| `activewindow_changed` | `true` | none |
+| `active` | `{"floating": true, "workspace": 2, "class": "kitty", "x_min": 100}`. Keys: `floating`, `workspace`, `class`, `x`, `y`, `w`, `h`. `x`, `y`, `w`, `h` also take `_min` and `_max`. | none |
+| `hypr_ready` | `true` | none |
+| `cmd` | A guest shell command. The condition holds when it exits 0. | `stdout_contains` (string) |
+
+Every condition also takes `timeout_s` (a positive number, default 20).
 
 ### Pointer input
 
