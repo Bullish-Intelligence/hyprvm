@@ -80,6 +80,7 @@ hyprvm exec --name dev -- 'pgrep -a kitty | head -1'
 * The command runs as the guest user, with the same Wayland and Hyprland environment as `g.run` of a scenario. `--root` runs it through `sudo -n`.
 * hyprvm prints stdout and stderr as they arrive. `exec` exits with the exit code of the command.
 * `--timeout S` (default 60) stops the ssh client after S seconds. `exec` then exits with 124. A remote command that ignores SIGPIPE can keep running in the guest.
+* hyprvm runs ssh with `-F /dev/null`, so it never reads the ssh config of the host. This works in a sandbox such as a Testee task, where ssh rejects the system config with "Bad owner or permissions".
 * An ssh failure, or a guest that does not answer, exits with 2. A command that exits 255 also gives 2, because ssh uses 255 for its own errors.
 * `exec` writes no run folder and no manifest.
 

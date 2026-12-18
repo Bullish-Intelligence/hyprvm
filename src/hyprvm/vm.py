@@ -133,8 +133,17 @@ class Qmp:
 # SSH control: one ControlMaster per VM, batched hyprctl
 # --------------------------------------------------------------------------- #
 
+# `-F /dev/null` makes ssh ignore the host config. A sandbox (for example Testee) can show the root-owned
+# files of /nix/store as foreign files, and ssh then fails with "Bad owner or permissions" on the system config.
+# So hyprvm sets every option that it needs here and in `Guest._argv`.
 SSH_BASE = [
     "ssh",
+    "-F",
+    "/dev/null",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
     "-o",
     "StrictHostKeyChecking=no",
     "-o",
