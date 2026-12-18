@@ -31,6 +31,7 @@ from .push import (
     hypr_config_errors,
     push_source,
     real_errors,
+    resolve_hypr,
     stage_source,
 )
 from .vm import Instance, Qmp, attach_gpu_capture, pull_logs, teardown_instance
@@ -51,7 +52,8 @@ class InstanceResult:
 
 
 def load_gate(path: str, project: Project) -> dict[str, Any]:
-    """Read and check a gate spec. A variant is {config: {src: <dir under assets> | home, ...}, steps}."""
+    """Read and check a gate spec. A variant is {config: {src: <dir under assets> | home, ...}, steps}.
+    A variant with no `src` uses the directory of `[paths] hypr`."""
     p = Path(path)
     if not p.is_file():
         raise LoudFailure(f"gate spec not found: {p}")
@@ -71,12 +73,17 @@ def load_gate(path: str, project: Project) -> dict[str, Any]:
     assets = project.assets_dir
     variants = spec.get("variants") or [{"config": spec.get("config"), "steps": spec.get("steps")}]
     for i, v in enumerate(variants):
-        cfg = v.get("config") or {}
-        src = cfg.get("src", "")
+        cfg = v["config"] = v.get("config") or {}
+        defaulted = "src" not in cfg
+        if defaulted:  # no `src`: the project default, [paths] hypr
+            if project.hypr is None:
+                raise LoudFailure(f"{p}: variant {i} has no config `src` and hyprvm.toml has no [paths] hypr")
+            cfg["src"] = str(resolve_hypr(str(project.hypr), None, "[paths] hypr"))
+        src = cfg["src"]
         if src == "home":
             if cfg.get("overlay") and not (assets / cfg["overlay"]).is_dir():
                 raise LoudFailure(f"{p}: variant {i} overlay dir {assets / cfg['overlay']} missing")
-        elif not (assets / src).joinpath(cfg.get("entry", "main.lua")).is_file():
+        elif not defaulted and not (assets / src).joinpath(cfg.get("entry", "main.lua")).is_file():
             raise LoudFailure(
                 f"{p}: variant {i} needs config {{src: <dir under {assets} with main.lua> | home}}, got {cfg}"
             )

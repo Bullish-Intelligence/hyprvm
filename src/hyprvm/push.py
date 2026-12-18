@@ -242,15 +242,16 @@ def build_activation(
     return build_home(flake_dir, home_attr or project.home_attr, extra, log_fh)
 
 
-def resolve_hypr(config: str | None, activation: Path | None) -> Path:
+def resolve_hypr(config: str | None, activation: Path | None, label: str = "--config") -> Path:
     """The Lua config directory: the `--config` directory, else the `hypr` directory of the home.
-    It must hold an entry file (main.lua or hyprland.lua). Pure except for the file checks."""
+    It must hold an entry file (main.lua or hyprland.lua). Pure except for the file checks.
+    `label` names the source of `config` in the error text."""
     if config:
         p = Path(config).expanduser().resolve()
         if p.is_dir() and _has_lua_entry(p):
             return p
         raise LoudFailure(
-            f"--config {p}: expected a directory with {' or '.join(LUA_USER_ENTRIES)} (a Lua config)", EXIT_SETUP
+            f"{label} {p}: expected a directory with {' or '.join(LUA_USER_ENTRIES)} (a Lua config)", EXIT_SETUP
         )
     if activation is None:
         raise LoudFailure("nothing to boot: pass --config, or use a flake that has a home configuration", EXIT_SETUP)
@@ -261,6 +262,14 @@ def resolve_hypr(config: str | None, activation: Path | None) -> Path:
         f"the home {activation} has no hypr/{' or hypr/'.join(LUA_USER_ENTRIES)} (hyprvm needs a Lua config)",
         EXIT_SETUP,
     )
+
+
+def default_config(project: Project, config: str | None) -> str | None:
+    """The config directory of a command: `--config`, else `[paths] hypr` of hyprvm.toml, else None.
+    The default is checked on the host like `--config`."""
+    if config is not None or project.hypr is None:
+        return config
+    return str(resolve_hypr(str(project.hypr), None, "[paths] hypr"))
 
 
 def _has_lua_entry(d: Path) -> bool:

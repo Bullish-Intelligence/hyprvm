@@ -118,7 +118,9 @@ def _is_number(v: Any) -> bool:
 def _validate_wait_condition(c: Any, where: str) -> None:
     """Check one condition of a `wait`: the kinds, their value types, and the option keys. Raise LoudFailure."""
     if not isinstance(c, dict):
-        raise LoudFailure(f'{where}: a wait condition must be an object, for example {{"clients": {{"class": "kitty"}}}}')
+        raise LoudFailure(
+            f'{where}: a wait condition must be an object, for example {{"clients": {{"class": "kitty"}}}}'
+        )
     kinds = [k for k in WAIT_KINDS if k in c]
     if not kinds:
         raise LoudFailure(f"{where}: no wait kind in {sorted(c)}; use one of {', '.join(WAIT_KINDS)}")
@@ -132,8 +134,8 @@ def _validate_wait_condition(c: Any, where: str) -> None:
         cl = c["clients"]
         if not isinstance(cl, dict) or not isinstance(cl.get("class"), str):
             raise LoudFailure(
-                f'{where}: clients must be an object with a `class` string, for example {{"class": "kitty", "count": 2}}'
-                f", got {cl!r}"
+                f"{where}: clients must be an object with a `class` string, "
+                f'for example {{"class": "kitty", "count": 2}}, got {cl!r}'
             )
         bad = sorted(set(cl) - CLIENTS_KEYS)
         if bad:
@@ -159,7 +161,9 @@ def _validate_wait_condition(c: Any, where: str) -> None:
         for k, v in want.items():
             base = k[:-4] if k.endswith(("_min", "_max")) else k
             if base not in ACTIVE_KEYS:
-                raise LoudFailure(f"{where}: unknown active key {k!r}; use {sorted(ACTIVE_KEYS)} (x, y, w, h take _min and _max)")
+                raise LoudFailure(
+                    f"{where}: unknown active key {k!r}; use {sorted(ACTIVE_KEYS)} (x, y, w, h take _min and _max)"
+                )
             if k != base and (base not in ("x", "y", "w", "h") or not _is_number(v)):
                 raise LoudFailure(f"{where}: active.{k} must be a number and only x, y, w, h take _min and _max")
     if "cmd" in c and not (isinstance(c["cmd"], str) and c["cmd"].strip()):

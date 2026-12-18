@@ -53,6 +53,7 @@ from .push import (
     Source,
     boot_instance,
     build_activation,
+    default_config,
     push_source,
     resolve_hypr,
     run_pre_build,
@@ -366,10 +367,11 @@ def _up(
         if exists(name):
             raise LoudFailure(f"VM {name!r} already exists; run `hyprvm down --name {name}` first")
         project = load_project(flake)
+        cfg = default_config(project, config)
         s = vm_settings(project, resolution, scale, gpu, mem, cores)
         act = resolve_activation(
             project,
-            config=config,
+            config=cfg,
             home_attr=home_attr,
             no_home=no_home,
             overrides=override_input or [],
@@ -401,7 +403,7 @@ def _up(
         try:
             with stage_source(
                 project,
-                config=config,
+                config=cfg,
                 overlay=overlay,
                 activation=act,
                 resolution=s["resolution"],
@@ -445,6 +447,7 @@ def push(
         inst = load_instance(name)
         inst.log_path = out_base / "run.log"
         project = load_project(Path(inst.flake))
+        cfg = default_config(project, config)  # `[paths] hypr` when there is no --config
         vm = new_vm_rec(inst.name, inst.ssh_port, True, inst.log_path, inst.qemu_log)
         rec.m["vms"].append(vm)
         act = Path(inst.activation) if inst.activation else None
@@ -462,7 +465,7 @@ def push(
             raise LoudFailure(f"cannot reach VM {name!r} over ssh", EXIT_VM)
         with stage_source(
             project,
-            config=config,
+            config=cfg,
             overlay=overlay,
             activation=act,
             app=not no_app,
@@ -861,7 +864,9 @@ def run(
             set_project_root(project.root)
             s = vm_settings(project, resolution, scale, gpu, mem, cores)
             variables = parse_vars(var, "--var")
-            targets: list[str | None] = [c.strip() for c in config.split(",") if c.strip()] if config else [None]
+            targets: list[str | None] = (
+                [c.strip() for c in config.split(",") if c.strip()] if config else [default_config(project, None)]
+            )
             for t in targets:
                 if t:
                     resolve_hypr(t, None)
@@ -970,6 +975,7 @@ def tour(
             project = load_project(flake)
             set_project_root(project.root)
             tr = load_tour(tour_name, project)
+            config = default_config(project, config)
             for a in reap(log_fh):
                 print(f"reaped: {a}")
             if exists(name):

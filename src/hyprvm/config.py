@@ -18,7 +18,7 @@ _ALLOWED: dict[str, set[str]] = {
     "defaults": {"resolution", "scale", "gpu", "home_attr", "mem", "cores", "nixpkgs_from"},
     "guest": {"modules", "inputs", "watch", "substituters", "trusted_public_keys", "logs"},
     "stage": {"home_dirs", "hook", "pre_build", "rewrite_host_home"},
-    "paths": {"tours", "gates", "assets", "baselines", "plugin"},
+    "paths": {"tours", "gates", "assets", "baselines", "plugin", "hypr"},
     "app": {"package", "link", "restart"},
 }
 
@@ -70,6 +70,7 @@ class Project:
     assets: Path | None = None
     baselines: Path | None = None
     plugin: Path | None = None
+    hypr: Path | None = None  # default Lua config directory, when a command gets no --config
     app: AppConfig | None = None
     source: Path | None = None  # the hyprvm.toml that was read, if any
 
@@ -149,7 +150,7 @@ def parse_project(data: dict[str, Any], root: Path, source: Path | None = None) 
     p.pre_build = s.get("pre_build")
     p.rewrite_host_home = bool(s.get("rewrite_host_home", True))
     pa = _section(data, "paths", path)
-    for key in ("tours", "gates", "assets", "baselines", "plugin"):
+    for key in ("tours", "gates", "assets", "baselines", "plugin", "hypr"):
         if key in pa:
             setattr(p, key, root / str(pa[key]))
     if "app" in data:

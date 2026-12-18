@@ -123,5 +123,3 @@ def test_exec_command_unreachable_guest_exits_with_the_vm_code(monkeypatch: pyte
 def test_exec_command_without_a_command_exits_with_the_setup_code(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_vm(monkeypatch, FakeGuest())
     assert CliRunner().invoke(app, ["exec"]).exit_code == EXIT_SETUP
-
-

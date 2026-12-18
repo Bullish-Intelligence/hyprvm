@@ -12,6 +12,8 @@ from hyprvm.config import (
     parse_project,
     parse_resolution,
 )
+from hyprvm.gate import load_gate
+from hyprvm.push import default_config
 
 
 def lock(root_inputs: dict, nodes: dict) -> dict:
@@ -132,3 +134,63 @@ def test_nixpkgs_ref(tmp_path: Path) -> None:
         nixpkgs_ref(p, None)  # no flake.lock
     (tmp_path / "flake.lock").write_text(json.dumps(lock({"nixpkgs": "n"}, {"n": {"locked": {"rev": "r1"}}})))
     assert nixpkgs_ref(p, None) == "github:NixOS/nixpkgs/r1"
+
+
+def lua_dir(path: Path, entry: str = "main.lua") -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / entry).write_text("")
+    return path
+
+
+def test_paths_hypr_is_relative_to_the_root(tmp_path: Path) -> None:
+    p = parse_project({"paths": {"hypr": "vm/hypr"}}, tmp_path)
+    assert p.hypr == tmp_path / "vm/hypr"
+    assert parse_project({}, tmp_path).hypr is None
+
+
+def test_default_config_prefers_the_option(tmp_path: Path) -> None:
+    project = parse_project({"paths": {"hypr": "vm/hypr"}}, tmp_path)
+    assert default_config(project, "other") == "other"  # --config wins, and the default is not read
+    assert default_config(parse_project({}, tmp_path), None) is None
+
+
+@pytest.mark.parametrize("entry", ["main.lua", "hyprland.lua"])
+def test_default_config_uses_the_project_directory(tmp_path: Path, entry: str) -> None:
+    lua_dir(tmp_path / "vm/hypr", entry)
+    project = parse_project({"paths": {"hypr": "vm/hypr"}}, tmp_path)
+    assert default_config(project, None) == str(tmp_path / "vm/hypr")
+
+
+def test_default_config_checks_the_directory_on_the_host(tmp_path: Path) -> None:
+    project = parse_project({"paths": {"hypr": "vm/hypr"}}, tmp_path)
+    with pytest.raises(LoudFailure, match=r"\[paths\] hypr .*vm/hypr: expected a directory with main.lua"):
+        default_config(project, None)
+    (tmp_path / "vm/hypr").mkdir(parents=True)
+    (tmp_path / "vm/hypr/hyprland.conf").write_text("")  # a .conf file is no Lua entry
+    with pytest.raises(LoudFailure, match="expected a directory with main.lua or hyprland.lua"):
+        default_config(project, None)
+
+
+def gate_spec(tmp_path: Path, config: dict | None) -> str:
+    variant: dict = {"steps": [{"name": "a", "sleep_ms": 1}]}
+    if config is not None:
+        variant["config"] = config
+    f = tmp_path / "g.json"
+    f.write_text(json.dumps({"gate": "g", "variants": [variant]}))
+    return str(f)
+
+
+def test_gate_variant_without_src_uses_the_default_config(tmp_path: Path) -> None:
+    lua_dir(tmp_path / "vm/hypr", "hyprland.lua")
+    project = parse_project({"paths": {"hypr": "vm/hypr"}}, tmp_path)
+    for config in (None, {}, {"post_lua": "-- x"}):
+        spec = load_gate(gate_spec(tmp_path, config), project)
+        assert spec["_variants"][0]["config"]["src"] == str(tmp_path / "vm/hypr")
+    other = lua_dir(tmp_path / "other")
+    spec = load_gate(gate_spec(tmp_path, {"src": str(other)}), project)  # an explicit src wins
+    assert spec["_variants"][0]["config"]["src"] == str(other)
+
+
+def test_gate_variant_without_src_and_without_default_fails(tmp_path: Path) -> None:
+    with pytest.raises(LoudFailure, match=r"no config `src` and hyprvm.toml has no \[paths\] hypr"):
+        load_gate(gate_spec(tmp_path, None), Project(root=tmp_path))
