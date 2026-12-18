@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-17)
+
+### Added
+
+- Add `hyprvm exec [--name VM] [--root] [--timeout S] -- CMD...`. It runs a shell command in a running VM, with the same environment as `g.run`. It exits with the exit code of the command. A timeout gives 124.
+- Add `[paths] hypr` to `hyprvm.toml`: the default Lua config directory. `up`, `push`, `tour`, `run`, and `gate` use it when there is no `--config`. A gate variant with no `config.src` uses it.
+
+### Changed
+
+- **Breaking:** an unknown key next to a `wait` kind is now an error.
+
+### Fixed
+
+- Pass the `vars` of a gate spec to `g.vars` of a scenario step. The order is spec, step, `--var`.
+- Check `wait` conditions in the action schema check. A wrong type, such as `{"clients": 2}`, now gives a clear error, not a `TypeError`.
+- Run ssh with `-F /dev/null` (plus `BatchMode=yes` and `IdentitiesOnly=yes`), so hyprvm no longer reads the host ssh config. In a sandbox such as a Testee task, that config failed with "Bad owner or permissions", and hyprvm reported "guest ssh did not come up".
+
+### Docs
+
+- Document the rules for `restart`: a TOML literal string for a backslash, and the `[x]yz` form for `pkill -f`.
+
 ## 0.2.0 (2026-12-17)
 
 ### Added
