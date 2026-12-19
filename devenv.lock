@@ -63,16 +63,16 @@
     "template": {
       "flake": false,
       "locked": {
-        "lastModified": 1797286482,
-        "narHash": "sha256-DEPTig+f5zN3JOlPWj+ozdZvJO6BPK4votaOl5LVRew=",
-        "ref": "refs/tags/2.4.0",
-        "rev": "a51a7a1f05b5a54a3b3d10422c13f25b157dcc50",
-        "revCount": 49,
+        "lastModified": 1797655101,
+        "narHash": "sha256-UIJWo0c2D0FMPOuTz4IlVPeKTIBxpKgEWbhfEMSHFYY=",
+        "ref": "refs/tags/2.5.0",
+        "rev": "4e7110926988e40fb5a548f86620b35fb555e306",
+        "revCount": 52,
         "type": "git",
         "url": "ssh://git@github.com/Bullish-Intelligence/template-py.git"
       },
       "original": {
-        "ref": "refs/tags/2.4.0",
+        "ref": "refs/tags/2.5.0",
         "type": "git",
         "url": "ssh://git@github.com/Bullish-Intelligence/template-py.git"
       }
